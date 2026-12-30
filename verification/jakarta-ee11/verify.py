@@ -1,6 +1,7 @@
 """Run one Boot line on JAVA_HOME, then launch the same JAR on JAVA17_HOME."""
 
 import argparse
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import secrets
@@ -18,25 +19,47 @@ TARGET = ROOT / 'target'
 
 
 def package(maven):
-    # No credentials or schema supplied by the caller are used for create-drop.
-    env = dict(os.environ, POSTGRES_PASSWORD=secrets.token_hex(20))
-    container = subprocess.check_output([
-        'docker', 'run', '--rm', '-d', '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD',
-        '-e', 'POSTGRES_DB=jakarta_probe', 'postgres:17.6-alpine'], env=env, text=True).strip()
-    try:
-        port = subprocess.check_output(['docker', 'port', container, '5432/tcp'], text=True).strip()
-        for _ in range(60):
-            if subprocess.run(['docker', 'exec', container, 'pg_isready', '-q', '-h', '127.0.0.1',
-                               '-U', 'postgres', '-d', 'jakarta_probe']).returncode == 0:
-                break
-            time.sleep(0.5)
-        else:
-            raise TimeoutError('PostgreSQL')
-        subprocess.run([*maven, 'clean', 'package'], check=True, env=dict(
-            os.environ, JAKARTA_DB_URL=f'jdbc:postgresql://{port}/jakarta_probe',
-            JAKARTA_DB_USER='postgres', JAKARTA_DB_PASSWORD=env['POSTGRES_PASSWORD']))
-    finally:
-        subprocess.run(['docker', 'rm', '-f', container], check=True)
+    # Publish only loopback ports; never pass a caller-supplied JDBC URL to create-drop.
+    env = os.environ.copy()
+    checks = []
+    with ExitStack() as containers:
+        for image in ('postgres:17.6-alpine', 'mysql:8.0.46', 'mariadb:11.4.14'):
+            engine = image.split(':')[0]
+            prefix = engine.upper()
+            password = secrets.token_hex(20)
+            settings = {prefix + '_USER': 'probe', prefix + '_PASSWORD': password}
+            if engine == 'postgres':
+                port = 5432
+                settings['POSTGRES_DB'] = 'jakarta_probe'
+                args = []
+                options = []
+                ready = ['pg_isready', '-q', '-h', '127.0.0.1', '-U', 'probe', '-d', 'jakarta_probe']
+            else:
+                port = 3306
+                settings[prefix + '_DATABASE'] = 'jakarta_probe'
+                settings[prefix + '_ROOT_PASSWORD'] = secrets.token_hex(20)
+                args = ['--character-set-server=utf8mb4', '--collation-server=utf8mb4_unicode_ci']
+                options = ['-e', 'MYSQL_PWD']
+                ready = [engine, '-h', '127.0.0.1', '-u', 'probe', 'jakarta_probe', '-e', 'SELECT 1']
+            flags = [item for key in settings for item in ('-e', key)]
+            container = subprocess.check_output([
+                'docker', 'run', '--rm', '-d', '-p', f'127.0.0.1::{port}', *flags, image, *args],
+                env={**os.environ, **settings}, text=True).strip()
+            containers.callback(subprocess.run, ['docker', 'rm', '-f', container], check=True)
+            address = subprocess.check_output(['docker', 'port', container, f'{port}/tcp'], text=True).strip()
+            key = 'JAKARTA_' + ('POSTGRESQL' if engine == 'postgres' else prefix)
+            env[key + '_PORT'] = address.rsplit(':', 1)[1]
+            env[key + '_PASSWORD'] = password
+            checks.append((image, ['docker', 'exec', *options, container, *ready], password))
+
+        for image, command, password in checks:
+            deadline = time.monotonic() + 90
+            while subprocess.run(command, env=dict(os.environ, MYSQL_PWD=password),
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(image)
+                time.sleep(0.5)
+        subprocess.run([*maven, 'clean', 'package'], check=True, env=env)
 
 
 def server_command(mode, java_home, port):
@@ -120,6 +143,12 @@ def main():
         if int.from_bytes(jar.read('BOOT-INF/classes/probe/Application.class')[6:8], 'big') != 61:
             raise RuntimeError('Expected Java 17 bytecode')
     cases = report('surefire')
+    contracts = []
+    for engine in ('PostgreSql', 'MySql', 'MariaDb'):
+        prefix = f'surefire probe.jpa.{engine}JpaTest#'
+        contracts.append([case.removeprefix(prefix) for case in cases if case.startswith(prefix)])
+    if not contracts[0] or not contracts[0] == contracts[1] == contracts[2]:
+        raise RuntimeError(f'Database test selection differs: {contracts}')
     for mode in ['jar', 'war']:
         exercise(maven, mode, java)
         cases.extend(report(mode))
