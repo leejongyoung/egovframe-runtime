@@ -32,9 +32,10 @@ def persist(path, data):
         os.close(fd)
 
 
-def relay(operation, path):
+def relay(operation, path, channel=None):
     tool = Path(os.environ['RUNNER_TEMP']) / 'shipment/relay.mjs'
-    subprocess.run(['node', tool, operation, path], check=True)
+    env = dict(os.environ, CHANNEL=channel) if channel else None
+    subprocess.run(['node', tool, operation, path], check=True, env=env)
 
 
 def inserts(db, table, cursor):

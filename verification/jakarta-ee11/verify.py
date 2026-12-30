@@ -15,6 +15,7 @@ from zipfile import ZipFile
 
 from continuity import verify_continuity
 from disaster import archive_and_lose
+from durable import verify_durable
 from election import elect_writer
 from native_recovery import verify_native
 from replication import verify_promotion
@@ -173,6 +174,7 @@ def package(maven, java17):
         archive_and_lose(ROOT, env, primaries)
 
     verify_native(ROOT, databases, IMAGES, cutover)
+    verify_durable(ROOT, databases, cutover)
 
     for phase in ('seed', 'recover', 'resume'):
         folder = f'{phase}-reports'

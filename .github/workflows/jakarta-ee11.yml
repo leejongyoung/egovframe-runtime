@@ -8,6 +8,28 @@ permissions:
   contents: read
 
 jobs:
+  recorder:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Prepare log transport
+        run: |
+          npm install --prefix "$RUNNER_TEMP/shipment" --ignore-scripts --no-audit --no-fund @actions/artifact@6.3.1
+          cp verification/jakarta-ee11/relay.mjs "$RUNNER_TEMP/shipment/"
+      - name: Persist transaction images and decisions on Apple silicon
+        uses: actions/github-script@v8
+        with:
+          script: |
+            await exec.exec('python3', ['verification/jakarta-ee11/durable.py'])
+      - uses: actions/upload-artifact@v6
+        with:
+          name: durable-receipts
+          path: recording/*/report.json
+          if-no-files-found: error
   receive:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -85,6 +107,7 @@ jobs:
             verification/jakarta-ee11/target/promotion.json
             verification/jakarta-ee11/target/shipping.json
             verification/jakarta-ee11/target/native-recovery.json
+            verification/jakarta-ee11/target/durable.json
             verification/jakarta-ee11/target/disaster.json
             verification/jakarta-ee11/target/vault/
             verification/jakarta-ee11/target/*.log
