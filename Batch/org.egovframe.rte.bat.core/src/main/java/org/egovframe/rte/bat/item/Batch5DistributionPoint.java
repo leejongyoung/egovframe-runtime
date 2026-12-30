@@ -15,6 +15,7 @@ import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
 import org.apache.hc.client5.http.impl.routing.SystemDefaultRoutePlanner;
+import org.apache.hc.core5.net.InetAddressUtils;
 import org.apache.hc.core5.util.Timeout;
 import org.bouncycastle.asn1.ASN1IA5String;
 import org.bouncycastle.asn1.ASN1OctetString;
@@ -25,6 +26,7 @@ import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.asn1.x509.GeneralNames;
 
 import java.io.IOException;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.ProxySelector;
 import java.net.URI;
@@ -38,6 +40,8 @@ final class Batch5DistributionPoint {
     }
 
     static URI location(X509Certificate certificate) {
+        // 인증서 지문과 등록한 CA 경로를 먼저 대조한 뒤에만 호출합니다.
+        URI http = null;
         byte[] extension = certificate.getExtensionValue(Extension.cRLDistributionPoints.getId());
         if (extension != null) {
             var points = CRLDistPoint.getInstance(ASN1OctetString.getInstance(extension).getOctets());
@@ -51,31 +55,70 @@ final class Batch5DistributionPoint {
                     if (entry.getTagNo() == GeneralName.uniformResourceIdentifier) {
                         URI uri = URI.create(ASN1IA5String.getInstance(entry.getName()).getString());
                         if (eligible(uri)) {
-                            return uri;
+                            if ("https".equalsIgnoreCase(uri.getScheme())) {
+                                return uri;
+                            }
+                            if (http == null) {
+                                http = uri;
+                            }
                         }
                     }
                 }
             }
         }
-        throw new SecurityException("인증서에 사용할 수 있는 HTTPS CRL 배포 지점이 없습니다. egovframe.batch5.crl-source 설정이 필요합니다.");
+        if (http != null) {
+            return http;
+        }
+        throw new SecurityException("인증서에 사용할 수 있는 CRL 배포 지점이 없습니다. egovframe.batch5.crl-source 설정이 필요합니다.");
     }
 
-    private static boolean eligible(URI uri) {
-        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getRawUserInfo() != null
-                || uri.getRawFragment() != null || (uri.getPort() != -1 && uri.getPort() != 443)) {
+    static boolean eligible(URI uri) {
+        int port = "https".equalsIgnoreCase(uri.getScheme()) ? 443 : "http".equalsIgnoreCase(uri.getScheme()) ? 80 : 0;
+        if (port == 0 || (uri.getPort() != -1 && uri.getPort() != port) || uri.getHost() == null
+                || uri.getRawUserInfo() != null || uri.getRawFragment() != null) {
             return false;
         }
         String host = uri.getHost().toLowerCase(Locale.ROOT);
-        int dot = host.lastIndexOf('.');
-        return dot > 0 && dot + 1 < host.length() && Character.isLetter(host.charAt(dot + 1))
-                && !host.endsWith(".localhost") && !host.endsWith(".local") && !host.endsWith(".internal");
+        // IP 리터럴은 DNS 해석기를 거치지 않을 수 있어 프록시를 선택하기 전에도 확인합니다.
+        if (InetAddressUtils.isIPv4(host) || host.startsWith("[")) {
+            if (host.indexOf('%') >= 0) {
+                return false;
+            }
+            try {
+                var address = InetAddress.getByName(host);
+                return address instanceof Inet4Address ? address.isSiteLocalAddress() : privateIPv6(address.getAddress());
+            } catch (UnknownHostException invalid) {
+                return false;
+            }
+        }
+        int label = host.lastIndexOf('.') + 1;
+        return label < host.length() && Character.isLetter(host.charAt(label))
+                && !host.equals("localhost") && !host.endsWith(".localhost");
+    }
+
+    private static boolean privateIPv6(byte[] bytes) {
+        // IPv6 ULA만 허용하며 클라우드 인스턴스용 서비스 대역은 제외합니다.
+        return (bytes[0] & 0xfe) == 0xfc && !(bytes[0] == (byte) 0xfd && bytes[1] == 0
+                && bytes[2] == 0x0e && bytes[3] == (byte) 0xc2);
+    }
+
+    static boolean allowedAddress(InetAddress address) {
+        byte[] bytes = address.getAddress();
+        int first = bytes[0] & 255;
+        if (bytes.length == 16) {
+            return (first & 0xe0) == 0x20 || privateIPv6(bytes);
+        }
+        // 공유 주소 공간(100.64/10)과 Azure 플랫폼 서비스 주소는 배포 지점으로 사용하지 않습니다.
+        return first != 0 && first < 224 && !address.isLoopbackAddress() && !address.isLinkLocalAddress()
+                && !(first == 100 && (bytes[1] & 0xc0) == 0x40)
+                && !(first == 168 && bytes[1] == 63 && (bytes[2] & 255) == 129 && bytes[3] == 16);
     }
 
     // 접속에 실제로 쓰는 DNS 응답을 검사합니다. 프록시 경유 시 목적지 해석·접근 제어는 운영 프록시의 책임입니다.
-    private static final class PublicResolver extends SystemDefaultDnsResolver {
+    private static final class DestinationResolver extends SystemDefaultDnsResolver {
         private final String destination;
 
-        PublicResolver(String destination) {
+        DestinationResolver(String destination) {
             this.destination = destination;
         }
 
@@ -84,13 +127,7 @@ final class Batch5DistributionPoint {
             InetAddress[] addresses = super.resolve(host);
             if (host.equalsIgnoreCase(destination)) {
                 for (var address : addresses) {
-                    byte[] bytes = address.getAddress();
-                    int first = bytes[0] & 255;
-                    if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
-                            || address.isSiteLocalAddress() || address.isMulticastAddress()
-                            || (bytes.length == 16 && (first & 0xe0) != 0x20)
-                            || (bytes.length == 4 && (first == 0 || first >= 224
-                            || (first == 100 && (bytes[1] & 0xc0) == 0x40)))) {
+                    if (!allowedAddress(address)) {
                         throw new UnknownHostException("CRL 자동 조회에 사용할 수 없는 네트워크 주소입니다.");
                     }
                 }
@@ -103,7 +140,7 @@ final class Batch5DistributionPoint {
         var connection = ConnectionConfig.custom().setConnectTimeout(Timeout.ofSeconds(3))
                 .setSocketTimeout(Timeout.ofSeconds(5)).build();
         var manager = PoolingHttpClientConnectionManagerBuilder.create().setDefaultConnectionConfig(connection)
-                .setDnsResolver(new PublicResolver(uri.getHost())).build();
+                .setDnsResolver(new DestinationResolver(uri.getHost())).build();
         var request = RequestConfig.custom().setAuthenticationEnabled(false).setResponseTimeout(Timeout.ofSeconds(5)).build();
         try (var client = HttpClients.custom().setConnectionManager(manager).setDefaultRequestConfig(request)
                 .setRoutePlanner(new SystemDefaultRoutePlanner(ProxySelector.getDefault()))
@@ -113,9 +150,16 @@ final class Batch5DistributionPoint {
             get.setHeader("Cache-Control", "no-cache");
             return client.execute(get, response -> {
                 if (response.getCode() != 200 || response.getEntity() == null) {
+                    get.cancel();
                     throw new IOException("CRL 조회 실패: HTTP " + response.getCode());
                 }
-                return Batch5Revocation.read(response.getEntity().getContent());
+                try {
+                    return Batch5Revocation.read(response.getEntity().getContent());
+                } catch (IOException | SecurityException invalid) {
+                    // 크기 초과 등의 실패 후 나머지 본문을 끝까지 읽지 않습니다.
+                    get.cancel();
+                    throw invalid;
+                }
             });
         }
     }

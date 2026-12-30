@@ -31,6 +31,9 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <systemPropertyVariables>
+                        <http.proxyHost>127.0.0.1</http.proxyHost>
+                        <http.proxyPort>${env.EGOV_TEST_CRL_PORT}</http.proxyPort>
+                        <http.nonProxyHosts>localhost|127.*|[::1]</http.nonProxyHosts>
                         <https.proxyHost>127.0.0.1</https.proxyHost>
                         <https.proxyPort>${env.EGOV_TEST_CRL_PORT}</https.proxyPort>
                         <javax.net.ssl.trustStore>${env.EGOV_TEST_CRL_TRUST}</javax.net.ssl.trustStore>

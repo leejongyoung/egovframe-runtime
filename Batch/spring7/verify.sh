@@ -33,8 +33,8 @@ for ca in issuer root bridge foreign; do
     case "$ca" in
         issuer) name="Batch test issuer" ;;
         root) name="Batch trust root" ;;
-        bridge) name="Batch intermediate"; parent=root; depth=1 ;;
-        foreign) name="Batch test issuer"; parent=bridge; depth=0 ;;
+        bridge) name="Batch intermediate"; parent=root; depth=1; origin=https://pki.batch.internal ;;
+        foreign) name="Batch test issuer"; parent=bridge; depth=0; origin=http://10.23.45.67 ;;
     esac
     keytool -genkeypair -alias "$ca" -keyalg EC -groupname secp256r1 -validity 30 \
         -dname "CN=$name" -ext BC:critical=ca:true -ext KU:critical=keyCertSign,cRLSign "${store[@]}"
@@ -42,7 +42,7 @@ for ca in issuer root bridge foreign; do
         keytool -certreq -alias "$ca" "${store[@]}" -file "$keys/request"
         keytool -gencert -alias "$parent" "${store[@]}" -infile "$keys/request" -outfile "$keys/reply" \
             -rfc -validity 20 -ext BC:critical=ca:true,pathlen:"$depth" -ext KU:critical=keyCertSign,cRLSign \
-            -ext "CRLDistributionPoints=URI:https://crl.batch.test/$parent.crl"
+            -ext "CRLDistributionPoints=URI:$origin/$parent.crl"
         keytool -importcert -noprompt -alias "$ca" "${store[@]}" -file "$keys/reply"
         if [[ $ca == bridge ]]; then
             keytool -gencert -alias root "${store[@]}" -infile "$keys/request" -outfile "$target/reissued.cer" \
@@ -56,13 +56,13 @@ for alias in fixture partner other expired server missing unsafe; do
     ca=issuer
     cert=(-ext EKU=codeSigning)
     case "$alias" in
-        fixture) cert+=(-ext CRLDistributionPoints=URI:https://crl.batch.test/issuer.crl) ;;
+        fixture) cert+=(-ext CRLDistributionPoints=URI:http://crl.batch.test/issuer.crl) ;;
         partner) ca=foreign
             cert+=(-ext CRLDistributionPoints=URI:http://crl.batch.test/plain,URI:https://crl.batch.test/foreign.crl) ;;
-        other) cert+=(-ext CRLDistributionPoints=URI:https://crl.batch.test/other.crl) ;;
+        other) cert+=(-ext CRLDistributionPoints=URI:http://crl.batch.local/other.crl) ;;
         expired) cert+=(-startdate -10d) ;;
         server) cert=(-ext EKU=serverAuth) ;;
-        unsafe) cert+=(-ext CRLDistributionPoints=URI:http://crl.batch.test/issuer.crl,URI:https://127.0.0.1/issuer.crl,URI:https://user@crl.batch.test/issuer.crl,URI:https://crl.batch.test:444/issuer.crl) ;;
+        unsafe) cert+=(-ext CRLDistributionPoints=URI:http://169.254.169.254/issuer.crl,URI:https://127.0.0.1/issuer.crl,URI:http://user@crl.batch.test/issuer.crl,URI:https://crl.batch.test:444/issuer.crl) ;;
     esac
     keytool -genkeypair -alias "$alias" -keyalg EC -groupname secp256r1 -validity 2 \
         -dname "CN=Batch migration fixture" "${store[@]}"
@@ -105,7 +105,7 @@ jar --update --file baseline/target/partial.jar -C baseline/target/test-classes 
 rm "$keys/test.p12"
 # 배포 지점의 TLS 인증서와 공개 신뢰 저장소는 인수 테스트 JVM에서만 사용합니다.
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 \
-    -subj /CN=crl.batch.test -addext subjectAltName=DNS:crl.batch.test -addext extendedKeyUsage=serverAuth \
+    -subj /CN=crl.batch.test -addext subjectAltName=DNS:crl.batch.test,DNS:pki.batch.internal -addext extendedKeyUsage=serverAuth \
     -keyout "$keys/tls.key" -out "$keys/tls.crt"
 keytool -importcert -noprompt -alias crl-test -file "$keys/tls.crt" -storetype JKS \
     -keystore "$keys/trust.jks" -storepass:env BATCH_TEST_PIN

@@ -171,11 +171,33 @@ class Batch5BinaryTest {
         try {
             for (String alias : new String[] {"missing", "unsafe"}) {
                 System.setProperty(TRUSTED, fingerprint(alias));
-                rejectBeforeOutput(dir, BASELINE.resolveSibling(alias + ".jar"), SecurityException.class, "HTTPS CRL 배포 지점");
+                rejectBeforeOutput(dir, BASELINE.resolveSibling(alias + ".jar"), SecurityException.class, "사용할 수 있는 CRL 배포 지점이 없습니다");
             }
         } finally {
             System.setProperty(CRL, explicit);
             System.setProperty(TRUSTED, trusted);
+        }
+    }
+
+    @Test
+    void rejectUnauthenticOrStaleHttpListsBeforeOutput(@TempDir Path dir) throws Exception {
+        Path live = BASELINE.resolveSibling("live").resolve("issuer.crl");
+        Path jar = BASELINE.resolveSibling("single.jar");
+        String explicit = System.clearProperty(CRL);
+        try {
+            byte[] tampered = Files.readAllBytes(list("current"));
+            tampered[tampered.length - 1] ^= 1;
+            Files.write(live, tampered);
+            rejectBeforeOutput(dir, jar, java.security.SignatureException.class, "폐기 여부를 확인할 수 없습니다");
+            for (String name : new String[] {"stale", "future"}) {
+                Files.copy(list(name), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                rejectBeforeOutput(dir, jar, SecurityException.class, "유효한 CRL이 아닙니다");
+            }
+            Files.copy(list("foreign"), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            rejectBeforeOutput(dir, jar, java.security.SignatureException.class, "폐기 여부를 확인할 수 없습니다");
+        } finally {
+            System.setProperty(CRL, explicit);
+            Files.copy(list("current"), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
     }
 

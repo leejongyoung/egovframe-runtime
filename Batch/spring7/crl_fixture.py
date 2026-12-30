@@ -1,4 +1,4 @@
-"""Serve only the signed test certificates' reserved HTTPS origin. Never forward traffic."""
+"""Serve only the signed test certificates' HTTP(S) origins. Never forward traffic."""
 
 import http.server
 import os
@@ -7,6 +7,7 @@ import ssl
 import subprocess
 import sys
 import threading
+from urllib.parse import urlsplit
 
 
 class Lists(http.server.BaseHTTPRequestHandler):
@@ -14,7 +15,7 @@ class Lists(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_CONNECT(self):
-        if self.path != 'crl.batch.test:443':
+        if self.path not in ('crl.batch.test:443', 'pki.batch.internal:443'):
             self.send_error(403)
             return
         self.send_response_only(200, 'Connection established')
@@ -23,11 +24,18 @@ class Lists(http.server.BaseHTTPRequestHandler):
             Lists(stream, self.client_address, self.server)
 
     def do_GET(self):
-        if not isinstance(self.connection, ssl.SSLSocket) or self.path not in self.server.paths:
+        if any(header in self.headers for header in ('Authorization', 'Cookie', 'Proxy-Authorization')):
+            self.send_error(403)
+            return
+        if isinstance(self.connection, ssl.SSLSocket):
+            url = 'https://' + self.headers['Host'] + self.path
+        else:
+            url = self.path
+        if url not in self.server.paths:
             self.send_error(404)
             return
         try:
-            data = self.server.paths[self.path].read_bytes()
+            data = self.server.paths[url].read_bytes()
         except FileNotFoundError:
             self.send_error(503)
             return
@@ -42,8 +50,13 @@ def serve(keys, live, command):
     with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Lists) as server:
         server.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         server.tls.load_cert_chain(keys / 'tls.crt', keys / 'tls.key')
-        server.paths = {'/' + name + '.crl': live / (name + '.crl')
-                        for name in ('issuer', 'foreign', 'bridge', 'root', 'other')}
+        server.paths = {url: live / urlsplit(url).path.lstrip('/') for url in (
+            'http://crl.batch.test/issuer.crl',
+            'https://crl.batch.test/foreign.crl',
+            'http://10.23.45.67/bridge.crl',
+            'https://pki.batch.internal/root.crl',
+            'http://crl.batch.local/other.crl',
+        )}
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             return subprocess.call(command, env=dict(os.environ, EGOV_TEST_CRL_PORT=str(server.server_port),
