@@ -97,7 +97,7 @@ final class Batch5Callbacks {
             }
             // 거부된 실행도 이미 열려 있던 스트림의 정리는 허용합니다.
             if (policy != null && !method.getName().equals("close")) {
-                policy.check();
+                policy.check(method.getName());
             }
             Method call = calls.get(method);
             try {

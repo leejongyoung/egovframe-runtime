@@ -8,6 +8,8 @@
  */
 package org.egovframe.rte.bat.item;
 
+import org.springframework.beans.factory.config.ConfigurableBeanFactory;
+
 import java.io.IOException;
 import java.net.JarURLConnection;
 import java.net.URL;
@@ -40,11 +42,13 @@ final class OriginalBatch5Loader extends URLClassLoader {
         return Boolean.parseBoolean(value != null ? value : manifest.getMainAttributes().getValue(Attributes.Name.SEALED));
     }
 
-    synchronized Class<?> original(String name, JarURLConnection jar) throws IOException, ClassNotFoundException {
+    synchronized Class<?> original(String name, JarURLConnection jar, ConfigurableBeanFactory factory)
+            throws IOException, ClassNotFoundException {
         URL source = jar.getJarFileURL();
         var signers = Batch5SignerPolicy.requireAllowed(jar.getJarEntry().getCodeSigners());
         if (!verified.containsKey(source)) {
             Batch5SignerPolicy.verifyContents(jar.getJarFile(), signers);
+            Batch5Revocation.register(factory, signers);
             verified.put(source, signers);
             addURL(source);
         } else if (!verified.get(source).equals(signers)) {

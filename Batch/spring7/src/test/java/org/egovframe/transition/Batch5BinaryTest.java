@@ -30,6 +30,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Isolated
 class Batch5BinaryTest {
     static final String TRUSTED = "egovframe.batch5.trusted-signers";
+    static final String CRL = "egovframe.batch5.crl-source";
+    private static final String ISSUER = "egovframe.batch5.crl-issuer";
     private static final Path BASELINE = Path.of("baseline", "target", "test-classes");
     private static final String PROCESSOR = "org/egovframe/customer/LabelProcessor.class";
     private static final String LABEL = """
@@ -119,7 +121,8 @@ class Batch5BinaryTest {
                     </bean>
                     """ + LABEL;
             assertThatThrownBy(() -> load(context, xml)).isInstanceOf(BeanDefinitionStoreException.class)
-                    .hasRootCauseInstanceOf(cause).hasStackTraceContaining(reason);
+                    .hasCauseInstanceOf(SecurityException.class).hasStackTraceContaining(cause.getName())
+                    .hasStackTraceContaining(reason);
             assertThat(Files.readString(file)).isEqualTo("완료된 출력");
         }
     }
@@ -135,6 +138,63 @@ class Batch5BinaryTest {
     static String fingerprint(String alias) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(Files.readAllBytes(BASELINE.resolveSibling(alias + ".cer"))));
+    }
+
+    static Path list(String name) {
+        return BASELINE.resolveSibling(name + ".crl").toAbsolutePath();
+    }
+
+    @Test
+    void rejectRevokedAndUnverifiableListsBeforeOpeningOutput(@TempDir Path dir) throws Exception {
+        Path jar = BASELINE.resolveSibling("customer.jar");
+        String current = System.clearProperty(CRL);
+        String issuer = System.getProperty(ISSUER);
+        try {
+            rejectBeforeOutput(dir, jar, SecurityException.class, CRL);
+            System.setProperty(CRL, list("revoked").toString());
+            rejectBeforeOutput(dir, jar, SecurityException.class, "폐기된 인증서");
+            for (String name : new String[] {"stale", "future"}) {
+                System.setProperty(CRL, list(name).toString());
+                rejectBeforeOutput(dir, jar, SecurityException.class, "유효한 CRL이 아닙니다");
+            }
+            System.setProperty(CRL, list("foreign").toString());
+            rejectBeforeOutput(dir, jar, java.security.SignatureException.class, "폐기 여부를 확인할 수 없습니다");
+            System.setProperty(CRL, Files.writeString(dir.resolve("invalid.crl"), "invalid").toString());
+            rejectBeforeOutput(dir, jar, java.security.cert.CRLException.class, "폐기 여부를 확인할 수 없습니다");
+            System.setProperty(CRL, "http://localhost/issuer.crl");
+            rejectBeforeOutput(dir, jar, SecurityException.class, CRL);
+            System.setProperty(CRL, current);
+            System.clearProperty(ISSUER);
+            rejectBeforeOutput(dir, jar, SecurityException.class, ISSUER);
+        } finally {
+            System.setProperty(CRL, current);
+            System.setProperty(ISSUER, issuer);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void recheckEveryCoSignerOnUpdatedList(@TempDir Path dir) throws Exception {
+        Path source = Files.copy(list("current"), dir.resolve("issuer.crl"));
+        String current = System.setProperty(CRL, source.toString());
+        String trusted = System.getProperty(TRUSTED);
+        try (var loader = processorLoader(BASELINE.resolveSibling("both.jar"));
+                var context = new GenericApplicationContext()) {
+            System.setProperty(TRUSTED, trusted + "," + fingerprint("other"));
+            context.setClassLoader(loader);
+            load(context, LABEL);
+            ItemProcessor<String, String> processor = context.getBean("labels", ItemProcessor.class);
+            assertThat(processor.process(" 부산 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:부산");
+            Files.copy(list("other"), source, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            assertThatThrownBy(() -> processor.process(" 인천 ")).isInstanceOf(SecurityException.class)
+                    .hasMessageContaining("폐기된 인증서");
+            Files.delete(source);
+            assertThatThrownBy(() -> processor.process(" 서울 ")).isInstanceOf(SecurityException.class)
+                    .hasMessageContaining(CRL);
+        } finally {
+            System.setProperty(CRL, current);
+            System.setProperty(TRUSTED, trusted);
+        }
     }
 
     @Test

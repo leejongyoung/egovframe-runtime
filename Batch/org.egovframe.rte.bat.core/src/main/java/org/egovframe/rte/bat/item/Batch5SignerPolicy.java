@@ -8,6 +8,8 @@
  */
 package org.egovframe.rte.bat.item;
 
+import org.springframework.batch.core.scope.context.StepSynchronizationManager;
+
 import java.io.IOException;
 import java.io.OutputStream;
 import java.security.CodeSigner;
@@ -33,11 +35,15 @@ final class Batch5SignerPolicy {
     private final long validFrom;
     private final long validUntil;
     private final String configured;
+    private final Set<CodeSigner> approved;
+    private volatile StepCheck checked;
+
+    private record StepCheck(long id, long expiresAt) { }
 
     Batch5SignerPolicy(Class<?> original) {
         signers = original.getProtectionDomain().getCodeSource().getCodeSigners();
         configured = System.getProperty(PROPERTY, "");
-        requireAllowed(signers, configured);
+        approved = requireAllowed(signers, configured);
         long start = Long.MIN_VALUE;
         long end = Long.MAX_VALUE;
         for (var signer : signers) {
@@ -50,11 +56,21 @@ final class Batch5SignerPolicy {
     }
 
     // 스트림이 없는 프로세서도 재사용됩니다. 항목마다 인증서 다이제스트를 다시 계산하지 않습니다.
-    void check() {
+    void check(String callback) {
         long now = System.currentTimeMillis();
         String current = System.getProperty(PROPERTY, "");
         if (now < validFrom || now > validUntil || !configured.equals(current)) {
             requireAllowed(signers, current);
+        }
+        var context = StepSynchronizationManager.getContext();
+        var previous = checked;
+        // 새 스텝·스트림에는 이전 실행의 결과를 재사용하지 않습니다. 실행 중에도 nextUpdate를 넘기지 않습니다.
+        if (context == null || previous == null || previous.id() != context.getStepExecution().getId()
+                || now >= previous.expiresAt() || callback.equals("beforeStep") || callback.equals("open")) {
+            long expiresAt = Batch5Revocation.verify(approved);
+            if (context != null) {
+                checked = new StepCheck(context.getStepExecution().getId(), expiresAt);
+            }
         }
     }
 

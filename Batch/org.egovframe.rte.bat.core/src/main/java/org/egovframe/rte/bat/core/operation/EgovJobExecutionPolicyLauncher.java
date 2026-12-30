@@ -15,6 +15,7 @@
  */
 package org.egovframe.rte.bat.core.operation;
 
+import org.egovframe.rte.bat.item.Batch5Revocation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.batch.core.job.Job;
@@ -26,6 +27,7 @@ import org.springframework.batch.core.launch.JobLauncher;
 import org.springframework.batch.core.launch.JobExecutionAlreadyRunningException;
 import org.springframework.batch.core.launch.JobInstanceAlreadyCompleteException;
 import org.springframework.batch.core.launch.JobRestartException;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -75,6 +77,9 @@ public class EgovJobExecutionPolicyLauncher implements JobLauncher {
 
     private final JobLauncher delegate;
     private final JobExplorer jobExplorer;
+
+    @Autowired(required = false)
+    private Batch5Revocation batch5Revocation;
 
     private boolean blockDuplicateJobName = true;
     private int maxConcurrentJobs = 0;
@@ -139,6 +144,9 @@ public class EgovJobExecutionPolicyLauncher implements JobLauncher {
             }
         }
 
+        if (batch5Revocation != null) {
+            batch5Revocation.verifyBeforeLaunch();
+        }
         LOGGER.debug("Execution policy passed - launching job '{}'", job.getName());
         return delegate.run(job, jobParameters);
     }

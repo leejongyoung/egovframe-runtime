@@ -26,6 +26,12 @@ jar --create --file "$customer" --manifest "$keys/manifest" \
     -C baseline/target/test-classes org/egovframe/customer
 export BATCH_TEST_PIN=$(openssl rand -hex 18)
 store=(-keystore "$keys/test.p12" -storepass:env BATCH_TEST_PIN)
+target="$PWD/baseline/target"
+for ca in issuer foreign; do
+    keytool -genkeypair -alias "$ca" -keyalg EC -groupname secp256r1 -validity 30 \
+        -dname "CN=Batch test issuer" -ext BC:critical=ca:true -ext KU:critical=keyCertSign,cRLSign "${store[@]}"
+done
+keytool -exportcert -alias issuer "${store[@]}" -file "$target/issuer.cer"
 # 같은 이름의 다른 인증서도 구별해야 합니다. 허용 지문은 JAR이 아니라 시험 발급처에서 가져옵니다.
 for alias in fixture other expired server; do
     cert=(-ext EKU=codeSigning)
@@ -34,9 +40,23 @@ for alias in fixture other expired server; do
         server) cert=(-ext EKU=serverAuth) ;;
     esac
     keytool -genkeypair -alias "$alias" -keyalg EC -groupname secp256r1 -validity 2 \
-        -dname "CN=Batch migration fixture" -ext KU=digitalSignature "${cert[@]}" "${store[@]}"
-    keytool -exportcert -alias "$alias" "${store[@]}" -file "baseline/target/$alias.cer"
+        -dname "CN=Batch migration fixture" "${store[@]}"
+    keytool -certreq -alias "$alias" "${store[@]}" -file "$keys/request"
+    keytool -gencert -alias issuer "${store[@]}" -infile "$keys/request" -outfile "$target/$alias.cer" \
+        -validity 2 -ext KU=digitalSignature "${cert[@]}"
+    keytool -importcert -noprompt -alias "$alias" "${store[@]}" -file "$target/$alias.cer"
 done
+# 승인 JAR을 다시 서명하지 않고 발급기관의 폐기 상태만 달리합니다.
+serial() {
+    openssl x509 -inform DER -in "$target/$1.cer" -noout -serial |
+        perl -MMath::BigInt -ne 'die unless /^serial=([0-9a-f]+)$/i; print Math::BigInt->from_hex("0x$1")'
+}
+keytool -gencrl -alias issuer "${store[@]}" -id 1 -validity 2 -file "$target/current.crl"
+keytool -gencrl -alias issuer "${store[@]}" -id "$(serial fixture)" -file "$target/revoked.crl"
+keytool -gencrl -alias issuer "${store[@]}" -id "$(serial other)" -file "$target/other.crl"
+keytool -gencrl -alias issuer "${store[@]}" -id 1 -startdate -4d -validity 1 -file "$target/stale.crl"
+keytool -gencrl -alias issuer "${store[@]}" -id 1 -startdate +2d -file "$target/future.crl"
+keytool -gencrl -alias foreign "${store[@]}" -id 1 -file "$target/foreign.crl"
 trusted=$(shasum -a 256 baseline/target/fixture.cer | cut -d ' ' -f 1)
 for alias in other expired server; do
     jarsigner "${store[@]}" -signedjar "baseline/target/$alias.jar" "$customer" "$alias"
@@ -53,6 +73,7 @@ shasum -a 256 "$customer" > "$keys/original.sha"
 mvn -B -ntp -f baseline/pom.xml surefire:test
 mvn -B -ntp -V -fae -f ../pom.xml -Dboot.version="$1" \
     -Degovframe.batch5.trusted-signers="$trusted" \
+    -Degovframe.batch5.crl-issuer="$target/issuer.cer" -Degovframe.batch5.crl-source="$target/current.crl" \
     -Dspring.framework.version="$framework" -Dspring.batch.version="$batch" \
     -Dspring.integration.version="$integration" -Dspring.security.version="$integration" \
     -Dmicrometer.version="$micrometer" -Dmicrometer.egov.version="$micrometer" \

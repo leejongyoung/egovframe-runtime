@@ -123,7 +123,7 @@ final class Batch5ItemDefinitions extends BeanDefinitionVisitor {
                     registry.registerDisposableBean(OriginalBatch5Loader.class.getName() + "@" + type, loader::close);
                 }
             }
-            Class<?> original = loader.original(type, jar);
+            Class<?> original = loader.original(type, jar, factory);
             if (callbacks == null) {
                 callbacks = new Batch5Callbacks(loader, factory);
             }
