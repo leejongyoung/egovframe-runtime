@@ -25,7 +25,6 @@ import org.springframework.security.access.ConfigAttribute;
 import org.springframework.security.access.SecurityConfig;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
-import org.springframework.util.ObjectUtils;
 import org.springframework.util.StringUtils;
 
 import javax.sql.DataSource;
@@ -154,49 +153,25 @@ public class SecuredObjectDAO {
             throw new UnsupportedOperationException("Only resourceType 'url' is supported. Use @EnableMethodSecurity and @PreAuthorize for method-level authorization.");
         }
 
+        // 우선순위가 같은 URL의 행은 섞일 수 있으므로 첫 등장 순서대로 권한을 모읍니다.
+        Map<String, List<ConfigAttribute>> roles = new LinkedHashMap<>();
+        namedParameterJdbcTemplate.query(getSqlRolesAndUrl(), rs -> {
+            roles.computeIfAbsent(rs.getString(resourceType), key -> new ArrayList<>(1))
+                    .add(new SecurityConfig(rs.getString("authority")));
+        });
+
         LinkedHashMap<Object, List<ConfigAttribute>> resourcesMap = new LinkedHashMap<>();
-        String sqlRolesAndResources = getSqlRolesAndUrl();
-
-        List<Map<String, Object>> resultList = this.namedParameterJdbcTemplate.queryForList(sqlRolesAndResources, new HashMap<String, String>());
-
-        Iterator<Map<String, Object>> itr = resultList.iterator();
-        Map<String, Object> tempMap;
-        String preResource = null;
-        String presentResourceStr;
-        RequestMatcher presentResource;
-        while (itr.hasNext()) {
-            tempMap = itr.next();
-            presentResourceStr = (String) tempMap.get(resourceType);
-
+        roles.forEach((pattern, authorities) -> {
+            RequestMatcher matcher;
             if ("regex".equalsIgnoreCase(requestMatcherType)) {
-                presentResource = new SelfRegexRequestMatcher(presentResourceStr, null);
+                matcher = new SelfRegexRequestMatcher(pattern, null);
             } else if ("ciRegex".equalsIgnoreCase(requestMatcherType)) {
-                presentResource = new SelfRegexRequestMatcher(presentResourceStr, null, true);
+                matcher = new SelfRegexRequestMatcher(pattern, null, true);
             } else {
-                presentResource = PathPatternRequestMatcher.pathPattern(presentResourceStr);
+                matcher = PathPatternRequestMatcher.pathPattern(pattern);
             }
-
-            List<ConfigAttribute> configList = new LinkedList<>();
-
-            // 이미 Role 이 맵핑된 Resource : 기존 Role List (SecurityConfig) 재활용해 재구축
-            // (sort_order 는 Resource 단위이므로 같은 Resource 의 Role 맵핑은 연속 조회)
-            if (!ObjectUtils.isEmpty(preResource) && presentResourceStr.equals(preResource)) {
-                List<ConfigAttribute> preAuthList = resourcesMap.get(presentResource);
-                for (ConfigAttribute configAttribute : preAuthList) {
-                    SecurityConfig tempConfig = (SecurityConfig) configAttribute;
-                    configList.add(tempConfig);
-                }
-            }
-
-            configList.add(new SecurityConfig((String) tempMap.get("authority")));
-
-            // 동일 Resource 에 Role 추가 맵핑 시 이전 resourceKey 를 새 Role 리스트로 덮어씀
-            resourcesMap.put(presentResource, configList);
-
-            // 이전 resource 비교위해 저장
-            preResource = presentResourceStr;
-        }
-
+            resourcesMap.put(matcher, authorities);
+        });
         return resourcesMap;
     }
 

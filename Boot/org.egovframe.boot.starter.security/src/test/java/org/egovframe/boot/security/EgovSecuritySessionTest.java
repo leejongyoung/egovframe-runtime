@@ -107,6 +107,26 @@ class EgovSecuritySessionTest {
     }
 
     @Test
+    @WithMockUser(roles = "EDITOR")
+    void reloadCombinesInterleavedPathAndRegexRoles(@Autowired EmbeddedDatabase db,
+            @Autowired EgovReloadableFilterInvocationSecurityMetadataSource source) throws Exception {
+        JdbcTemplate jdbc = new JdbcTemplate(db);
+        try {
+            jdbc.update("insert into secured_resources values (4, '/public/reports/**', 'url', 4), (5, '^/review/[0-9]+$', 'url', 5)");
+            jdbc.update("insert into secured_resources_role values (4, 'ROLE_APPROVER'), (5, 'ROLE_EDITOR')");
+            source.reload();
+            // 경로 규칙의 첫 권한과 정규식 규칙의 마지막 권한이 모두 유효해야 합니다.
+            mvc.perform(get("/public/reports/latest")).andExpect(status().isOk()).andExpect(content().string("user"));
+            mvc.perform(get("/review/7").servletPath("/review/7")).andExpect(status().isOk()).andExpect(content().string("user"));
+        } finally {
+            jdbc.update("delete from secured_resources_role where resource_id in (4, 5)");
+            jdbc.update("delete from secured_resources where resource_id in (4, 5)");
+            source.reload();
+        }
+        mvc.perform(get("/review/7").servletPath("/review/7")).andExpect(status().isForbidden());
+    }
+
+    @Test
     void idSaltProviderAndDefaultHierarchySupportMultipleRoles() {
         new WebApplicationContextRunner().withUserConfiguration(Application.class, PolicyDatabase.class)
                 .withPropertyValues("Globals.Auth=security", "org.egovframe.security.hash=egov-sha256",

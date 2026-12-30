@@ -50,12 +50,30 @@ public class SecuredObjectServiceImplTest {
         assertEquals(List.of(), rolesFor(rules, "/samples/42"));
     }
 
+    @Test
+    void interleavedRolesPreserveFirstMatchAndBothAuthorities() {
+        var rules = queryRules("regex", """
+                SELECT RTRIM(pattern) AS url, RTRIM(role_name) AS authority FROM (VALUES
+                    (1, '^/sample/.*$', 'ROLE_USER'),
+                    (2, '^/.*$', 'ROLE_OTHER'),
+                    (3, '^/sample/.*$', 'ROLE_ADMIN')
+                ) AS policy(position_id, pattern, role_name) ORDER BY position_id
+                """);
+        assertEquals(List.of(new SecurityConfig("ROLE_USER"), new SecurityConfig("ROLE_ADMIN")),
+                rolesFor(rules, "/sample/42"));
+        assertEquals(List.of(new SecurityConfig("ROLE_OTHER")), rolesFor(rules, "/other"));
+    }
+
     private Map<RequestMatcher, List<ConfigAttribute>> rulesFor(String matcherType, String pattern) {
+        return queryRules(matcherType, "SELECT '" + pattern + "' AS url, AUTHOR_CODE AS authority FROM AUTHROLES WHERE ROLE_CODE = 'role-detail'");
+    }
+
+    private Map<RequestMatcher, List<ConfigAttribute>> queryRules(String matcherType, String sql) {
         EgovSecurityConfig config = new EgovSecurityConfig();
         config.setRequestMatcherType(matcherType);
         SecuredObjectDAO dao = new SecuredObjectDAO(config);
         dao.setDataSource(dataSource);
-        dao.setSqlRolesAndUrl("SELECT '" + pattern + "' AS url, AUTHOR_CODE AS authority FROM AUTHROLES WHERE ROLE_CODE = 'role-detail'");
+        dao.setSqlRolesAndUrl(sql);
         SecuredObjectServiceImpl service = new SecuredObjectServiceImpl(config);
         service.setSecuredObjectDAO(dao);
         return service.getRolesAndUrl();
