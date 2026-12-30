@@ -68,7 +68,8 @@ def worker(root, env, actor, log_name=None):
         reports = root / 'legacy/target/rebuild-reports'
     suite = ET.parse(reports / 'TEST-probe.jpa.MigrationIT.xml')
     props = {item.get('name'): item.get('value') for item in suite.findall('./properties/property')}
-    log = root / 'target' / f'worker-{log_name or actor}.log'
+    log_dir = reports if actor == 'TAKEOVER' else root / 'target'
+    log = log_dir / f'worker-{log_name or actor}.log'
     with tempfile.TemporaryDirectory() as folder, log.open('w') as output:
         ready = Path(folder) / 'port'
         command = [Path(props['java.home']) / 'bin/java', '-cp', props['java.class.path'],
