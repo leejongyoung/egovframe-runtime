@@ -2,7 +2,7 @@ name: Spring 7 starter verification
 
 on:
   push:
-    branches: [feat/spring7-boot4-starters]
+    branches: [feat/spring7-boot4-starters, integration/security7-starters]
     paths: ['Boot/**', 'Parent/**', '.github/workflows/boot4-starters.yml']
   workflow_dispatch:
 

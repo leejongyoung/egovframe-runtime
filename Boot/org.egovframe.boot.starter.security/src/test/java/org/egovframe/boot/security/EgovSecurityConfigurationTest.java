@@ -71,7 +71,7 @@ class EgovSecurityConfigurationTest {
             return ((CsrfToken) request.getAttribute(CsrfToken.class.getName())).getToken();
         }
 
-        @GetMapping("/public/reports/latest")
+        @GetMapping({"/public/reports/latest", "/public/drafts/{id}", "/review/{id}"})
         String report(Principal principal) {
             return principal.getName();
         }
@@ -124,7 +124,7 @@ class EgovSecurityConfigurationTest {
                     .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
             String report = "/public/reports/latest";
             mvc.perform(get(report)).andExpect(status().is3xxRedirection());
-            mvc.perform(post("/loginProcess")).andExpect(forwardedUrl("/csrfAccessDenied"));
+            mvc.perform(post("/loginProcess")).andExpect(status().isForbidden()).andExpect(forwardedUrl("/csrfAccessDenied"));
 
             var form = mvc.perform(get("/public/form")).andExpect(status().isOk()).andReturn();
             var login = mvc.perform(post("/loginProcess")
@@ -137,7 +137,7 @@ class EgovSecurityConfigurationTest {
 
             jdbc.update("UPDATE secured_resources_role SET authority = 'ROLE_APPROVER' WHERE resource_id = 1");
             context.getBean(EgovReloadableFilterInvocationSecurityMetadataSource.class).reload();
-            mvc.perform(get(report).session(session)).andExpect(forwardedUrl("/accessDenied"));
+            mvc.perform(get(report).session(session)).andExpect(status().isForbidden()).andExpect(forwardedUrl("/accessDenied"));
         });
     }
 

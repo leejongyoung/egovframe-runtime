@@ -38,13 +38,10 @@ import org.springframework.security.core.userdetails.UserDetailsService;
  */
 public class EgovDaoAuthenticationProvider extends DaoAuthenticationProvider {
 
-    private EgovIdSaltSha256PasswordEncoder idSaltPasswordEncoder;
+    private final EgovIdSaltSha256PasswordEncoder idSaltPasswordEncoder;
 
-    public EgovDaoAuthenticationProvider(UserDetailsService userDetailsService) {
-        super(userDetailsService);
-    }
-
-    public void setIdSaltPasswordEncoder(EgovIdSaltSha256PasswordEncoder idSaltPasswordEncoder) {
+    public EgovDaoAuthenticationProvider(UserDetailsService users, EgovIdSaltSha256PasswordEncoder idSaltPasswordEncoder) {
+        super(users);
         this.idSaltPasswordEncoder = idSaltPasswordEncoder;
     }
 

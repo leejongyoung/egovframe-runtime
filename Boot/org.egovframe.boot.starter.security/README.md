@@ -222,7 +222,8 @@ INSERT INTO ROLES_HIERARCHY (CHILD_ROLE, PARENT_ROLE) VALUES ('ROLE_USER', 'ROLE
 | 일치하는 보호자원 있음 — 그 외 값(예: 접두사 없는 `ADMIN`) | 판정에 사용하지 않음. 허용 조건이 하나도 없으면 거부 |
 | 일치하는 보호자원 없음 | `permit-all-list` 이면 허용, 그 외는 인증 사용자(익명 제외)면 허용 |
 
-- 거부 시 : 익명 사용자는 `login-url` 로 리다이렉트, 인증 사용자는 `access-denied-url`(CSRF 오류는 `csrf-access-denied-url`)로 forward 합니다(forward 1회).
+- 미인증 요청은 `Accept: application/json`이면 401을 반환하고, 일반 화면 요청은 `login-url`로 리다이렉트합니다.
+- 권한 부족과 CSRF 오류는 403을 설정하고 각각 `access-denied-url`, `csrf-access-denied-url`로 한 번 전달합니다.
 - `permit-all-list` 경로라도 일치하는 보호자원이 있으면 보호자원 규칙이 먼저 적용됩니다.
 - 정규식으로 처리되는 패턴 : `\A`, `^` 로 시작하거나 `\Z` 를 포함하거나 `$` 로 끝나는 패턴(`request-matcher-type=url` 일 때).
 

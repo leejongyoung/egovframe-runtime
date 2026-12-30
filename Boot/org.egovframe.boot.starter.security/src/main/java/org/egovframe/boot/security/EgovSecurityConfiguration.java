@@ -21,7 +21,6 @@ import org.egovframe.boot.security.secureobject.impl.SecuredObjectDAO;
 import org.egovframe.boot.security.secureobject.impl.SecuredObjectServiceImpl;
 import org.egovframe.boot.security.userdetails.hierarchicalroles.HierarchyStringsFactoryBean;
 import org.egovframe.boot.security.userdetails.jdbc.EgovJdbcUserDetailsManager;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -33,6 +32,8 @@ import org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSec
 import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Fallback;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.access.ConfigAttribute;
 import org.springframework.security.access.hierarchicalroles.RoleHierarchy;
 import org.springframework.security.access.hierarchicalroles.RoleHierarchyAuthoritiesMapper;
@@ -52,11 +53,14 @@ import org.springframework.security.crypto.password.MessageDigestPasswordEncoder
 import org.springframework.security.crypto.password.NoOpPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.AnyRequestMatcher;
+import org.springframework.security.web.util.matcher.MediaTypeRequestMatcher;
 import org.springframework.security.web.util.matcher.RegexRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.util.ObjectUtils;
@@ -160,9 +164,7 @@ public class EgovSecurityConfiguration {
         DaoAuthenticationProvider provider;
         if (passwordEncoder instanceof EgovIdSaltSha256PasswordEncoder idSaltPasswordEncoder) {
             // username 을 salt 로 전달하는 전용 Provider (기본 PasswordEncoder 는 timing 공격 방지 비교용으로 유지)
-            EgovDaoAuthenticationProvider egovProvider = new EgovDaoAuthenticationProvider(jdbcUserService);
-            egovProvider.setIdSaltPasswordEncoder(idSaltPasswordEncoder);
-            provider = egovProvider;
+            provider = new EgovDaoAuthenticationProvider(jdbcUserService, idSaltPasswordEncoder);
         } else {
             provider = new DaoAuthenticationProvider(jdbcUserService);
             provider.setPasswordEncoder(passwordEncoder);
@@ -209,9 +211,8 @@ public class EgovSecurityConfiguration {
 
     /** Role Hierarchy */
     @Bean
-    public RoleHierarchy roleHierarchy(@Qualifier("hierarchyStrings") ObjectProvider<String> hierarchyStrings) {
-        // 항상 생성 : sqlHierarchicalRoles 미설정 시 기본 계층(ROLE_ADMIN > ROLE_USER > ROLE_ANONYMOUS)
-        return RoleHierarchyImpl.fromHierarchy(hierarchyStrings.getObject());
+    public RoleHierarchy roleHierarchy(@Qualifier("hierarchyStrings") String hierarchyStrings) {
+        return RoleHierarchyImpl.fromHierarchy(hierarchyStrings);
     }
 
     @Bean
@@ -351,10 +352,12 @@ public class EgovSecurityConfiguration {
         );
 
         // 예외 처리/헤더
-        http.exceptionHandling(exceptionHandling ->
-                exceptionHandling.authenticationEntryPoint(loginUrlAuthenticationEntryPoint)
-                        .accessDeniedHandler(egovAccessDeniedHandler)
-        );
+        MediaTypeRequestMatcher json = new MediaTypeRequestMatcher(MediaType.APPLICATION_JSON);
+        json.setIgnoredMediaTypes(Set.of(MediaType.ALL));
+        http.exceptionHandling(exceptions -> exceptions
+                .defaultAuthenticationEntryPointFor(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED), json)
+                .defaultAuthenticationEntryPointFor(loginUrlAuthenticationEntryPoint, AnyRequestMatcher.INSTANCE)
+                .accessDeniedHandler(egovAccessDeniedHandler));
 
         http.headers(headers -> {
 

@@ -11,5 +11,10 @@ CREATE TABLE secured_resources_role (resource_id INTEGER, authority VARCHAR(50))
 
 INSERT INTO authorities VALUES ('editor', 'ROLE_EDITOR');
 INSERT INTO roles_hierarchy VALUES ('ROLE_EDITOR', 'ROLE_READER');
+INSERT INTO roles_hierarchy VALUES ('ROLE_READER', 'ROLE_VIEWER');
+INSERT INTO secured_resources VALUES (2, '^/review/[0-9]+$', 'url', 2);
+INSERT INTO secured_resources_role VALUES (2, 'ROLE_APPROVER');
+INSERT INTO secured_resources VALUES (3, '/public/drafts/**', 'url', 3);
+INSERT INTO secured_resources_role VALUES (3, 'ROLE_VIEWER');
 INSERT INTO secured_resources VALUES (1, '/public/reports/**', 'url', 1);
 INSERT INTO secured_resources_role VALUES (1, 'ROLE_READER');

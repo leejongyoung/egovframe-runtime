@@ -59,6 +59,7 @@ public class EgovAccessDeniedHandler implements AccessDeniedHandler {
             targetUrl = DEFAULT_ACCESS_DENIED_URL;
         }
 
+        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
         RequestDispatcher dispatcher = request.getRequestDispatcher(targetUrl);
         dispatcher.forward(request, response);
     }
