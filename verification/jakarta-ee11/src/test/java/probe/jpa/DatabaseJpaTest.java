@@ -22,7 +22,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.data.domain.AuditorAware;
 import org.springframework.data.jpa.repository.config.EnableJpaAuditing;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
 import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
@@ -33,9 +32,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import javax.sql.DataSource;
 import java.sql.SQLException;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -48,20 +45,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @DirtiesContext
 abstract class DatabaseJpaTest {
 
-    enum Database {
-        POSTGRESQL("PostgreSQL", "17.6"),
-        MYSQL("MySQL", "8.0.46"),
-        MARIADB("MariaDB", "11.4.14");
-
-        final String product;
-        final String version;
-
-        Database(String product, String version) {
-            this.product = product;
-            this.version = version;
-        }
-    }
-
     @Configuration(proxyBeanMethods = false)
     @EnableJpaRepositories(basePackageClasses = ArticleRepository.class, considerNestedRepositories = true)
     @EnableJpaAuditing
@@ -69,11 +52,7 @@ abstract class DatabaseJpaTest {
 
         @Bean
         DataSource dataSource(@Value("${probe.database}") Database database) {
-            String prefix = "JAKARTA_" + database.name();
-            int port = Integer.parseInt(System.getenv(prefix + "_PORT"));
-            String password = Objects.requireNonNull(System.getenv(prefix + "_PASSWORD"), prefix + "_PASSWORD");
-            String url = "jdbc:" + database.name().toLowerCase(Locale.ROOT) + "://127.0.0.1:" + port + "/jakarta_probe";
-            return new DriverManagerDataSource(url, "probe", password);
+            return database.dataSource();
         }
 
         @Bean

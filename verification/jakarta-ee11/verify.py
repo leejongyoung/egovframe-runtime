@@ -1,7 +1,7 @@
 """Run one Boot line on JAVA_HOME, then launch the same JAR on JAVA17_HOME."""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import os
 from pathlib import Path
 import secrets
@@ -18,10 +18,44 @@ ROOT = Path(__file__).resolve().parent
 TARGET = ROOT / 'target'
 
 
-def package(maven):
-    # Publish only loopback ports; never pass a caller-supplied JDBC URL to create-drop.
+class Database:
+    """Run native DB tools inside a disposable container, never against a host DB."""
+
+    def __init__(self, engine, container, password):
+        self.engine = engine
+        self.container = container
+        self.password = password
+        if engine == 'postgres':
+            self.client = ['psql', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-U', 'probe', 'jakarta_probe']
+            self.dump = ['pg_dump', '-U', 'probe', '--clean', '--if-exists', '--no-owner',
+                         '--no-privileges', 'jakarta_probe']
+        else:
+            common = ['-u', 'probe', '--default-character-set=utf8mb4', 'jakarta_probe']
+            self.client = [engine, '--batch', '--skip-column-names', *common]
+            dump = ['mysqldump', '--no-tablespaces', '--set-gtid-purged=OFF'] if engine == 'mysql' else ['mariadb-dump']
+            self.dump = [*dump, '--single-transaction', '--add-drop-table', *common]
+
+    def run(self, command, data=None):
+        variable = 'PGPASSWORD' if self.engine == 'postgres' else 'MYSQL_PWD'
+        return subprocess.check_output(['docker', 'exec', '-i', '-e', variable, self.container, *command],
+                                       input=data, env={**os.environ, variable: self.password})
+
+    def rows(self):
+        return self.run(self.client, b'SELECT id, name, dept, created_by, created_date, modified_by, '
+                                     b'modified_date, deleted_date FROM crud_employee ORDER BY id;')
+
+    def restore(self, backup, original):
+        self.run(self.client, backup)
+        if self.rows() != original:
+            raise RuntimeError(f'{self.engine}: restored rows differ from the source')
+
+
+@contextmanager
+def databases():
+    # Publish only loopback ports; never pass a caller-supplied JDBC URL to Hibernate.
     env = os.environ.copy()
     checks = []
+    instances = {}
     with ExitStack() as containers:
         for image in ('postgres:17.6-alpine', 'mysql:8.0.46', 'mariadb:11.4.14'):
             engine = image.split(':')[0]
@@ -51,6 +85,7 @@ def package(maven):
             env[key + '_PORT'] = address.rsplit(':', 1)[1]
             env[key + '_PASSWORD'] = password
             checks.append((image, ['docker', 'exec', *options, container, *ready], password))
+            instances[engine] = Database(engine, container, password)
 
         for image, command, password in checks:
             deadline = time.monotonic() + 90
@@ -59,7 +94,37 @@ def package(maven):
                 if time.monotonic() >= deadline:
                     raise TimeoutError(image)
                 time.sleep(0.5)
+        yield env, instances
+
+
+def legacy(phase, env, java17):
+    goals = ['clean', 'test'] if phase == 'seed' else ['surefire:test']
+    subprocess.run(['mvn', '-B', '-ntp', '-s', ROOT.parents[1] / '.github/maven-settings.xml',
+                    '-f', 'legacy/pom.xml', f'-Dtest=MigrationIT#{phase}', f'-Dreports={phase}-reports', *goals],
+                   check=True, env=dict(env, JAVA_HOME=str(java17), PATH=str(java17 / 'bin') + os.pathsep + env['PATH']))
+
+
+def package(maven, java17):
+    # Each JVM exits before the dump or restore, so there are no concurrent writers.
+    with databases() as (env, sources):
+        legacy('seed', env, java17)
+        originals = {name: db.rows() for name, db in sources.items()}
+        backups = {name: db.run(db.dump) for name, db in sources.items()}
+
+    with databases() as (env, targets):
         subprocess.run([*maven, 'clean', 'package'], check=True, env=env)
+        for name, db in targets.items():
+            db.restore(backups[name], originals[name])
+        subprocess.run([*maven, 'surefire:test', '-Dtest=MigrationIT#migrate', '-Dreports=migrate-reports'],
+                       check=True, env=env)
+        for name, db in targets.items():
+            if db.rows() == originals[name]:
+                raise RuntimeError(f'{name}: no committed changes before recovery')
+            db.restore(backups[name], originals[name])
+        legacy('recover', env, java17)
+    for phase in ('seed', 'recover'):
+        folder = f'{phase}-reports'
+        shutil.copytree(ROOT / 'legacy/target' / folder, TARGET / folder)
 
 
 def server_command(mode, java_home, port):
@@ -135,7 +200,7 @@ def main():
     maven = ['mvn', '-B', '-ntp', f'-Dboot.version={args.boot}']
     subprocess.run(['mvn', '-v'], check=True)
     subprocess.run([java17 / 'bin/java', '-version'], check=True)
-    package(maven)
+    package(maven, java17)
     with ZipFile(TARGET / 'probe.jar') as jar:
         spring = {'4.1.4': '7.0.12', '4.2.1': '7.1.1'}[args.boot]
         for library in (f'spring-boot-{args.boot}', f'spring-webmvc-{spring}', 'tomcat-embed-core-11.0.30'):
@@ -149,6 +214,11 @@ def main():
         contracts.append([case.removeprefix(prefix) for case in cases if case.startswith(prefix)])
     if not contracts[0] or not contracts[0] == contracts[1] == contracts[2]:
         raise RuntimeError(f'Database test selection differs: {contracts}')
+    for phase in ('seed', 'migrate', 'recover'):
+        results = report(phase)
+        if len(results) != len(contracts):
+            raise RuntimeError(f'Incomplete database coverage: {phase}')
+        cases.extend(results)
     for mode in ['jar', 'war']:
         exercise(maven, mode, java)
         cases.extend(report(mode))
