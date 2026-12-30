@@ -37,6 +37,7 @@ class EgovJdbcSegmentLookupTest {
 				"{\"original_id\":\"doc-a\",\"chunk_index\":0,\"id\":\"id-1\"}");
 		jdbc.update("INSERT INTO document_embeddings VALUES (?, ?, ?)", "id-2", "페이징 설정 방법", "{\"original_id\":\"doc-a\",\"chunk_index\":1}");
 		jdbc.update("INSERT INTO document_embeddings VALUES (?, ?, ?)", "id-3", "다른 문서", null);
+		jdbc.update("INSERT INTO document_embeddings VALUES (?, ?, ?)", "id-4", "손상된 문서", "{\"id\":");
 	}
 
 	@Test
@@ -61,6 +62,13 @@ class EgovJdbcSegmentLookupTest {
 		assertEquals("다른 문서", found.get("id-3").text());
 		assertTrue(found.get("id-3").metadata().toMap().isEmpty());
 		assertTrue(EgovJdbcSegmentLookup.of(jdbc).findByIds(List.of()).isEmpty());
+	}
+
+	@Test
+	void malformedMetadataPreservesParserCause() {
+		IllegalStateException failure = assertThrows(IllegalStateException.class,
+				() -> EgovJdbcSegmentLookup.of(jdbc).findByIds(List.of("id-4")));
+		assertTrue(failure.getCause() instanceof tools.jackson.core.JacksonException);
 	}
 
 	@Test

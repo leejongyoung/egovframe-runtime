@@ -48,10 +48,13 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.lang.annotation.Annotation;
+import java.net.URI;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -113,6 +116,9 @@ import java.util.Set;
  * </pre>
  */
 public class EgovRestExceptionHandler {
+
+    // Spring 7에서도 기존 소비자가 받던 RFC 9457 기본 type을 명시합니다.
+    private static final URI DEFAULT_TYPE = URI.create("about:blank");
 
     private static final Logger LOGGER = LoggerFactory.getLogger(EgovRestExceptionHandler.class);
 
@@ -328,9 +334,8 @@ public class EgovRestExceptionHandler {
         } else {
             LOGGER.debug("Standard exception mapped to status {}: {}", status.value(), e.getMessage());
         }
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, standardDetail(status));
+        ProblemDetail problem = createProblem(status, standardDetail(status));
         problem.setTitle(standardTitle(errorResponse, status));
-        problem.setProperty("timestamp", OffsetDateTime.now().toString());
         return ResponseEntity.status(status).headers(errorResponse.getHeaders()).body(problem);
     }
 
@@ -348,7 +353,24 @@ public class EgovRestExceptionHandler {
      * 공통 ProblemDetail 골격 — timestamp 확장 필드를 포함한다.
      */
     protected ProblemDetail baseProblem(HttpStatus status, String detail) {
+        return createProblem(status, detail);
+    }
+
+    private static ProblemDetail createProblem(HttpStatusCode status, String detail) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
+        problem.setType(DEFAULT_TYPE);
+        // Spring 7.1부터 MVC가 instance를 채우지 않습니다. 쿼리와 호스트는 응답에 넣지 않습니다.
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
+            String path = attributes.getRequest().getRequestURI();
+            try {
+                URI instance = URI.create(path);
+                if (instance.getRawAuthority() == null && !instance.isAbsolute()) {
+                    problem.setInstance(instance);
+                }
+            } catch (IllegalArgumentException invalidPath) {
+                // URI가 아닌 요청 경로 때문에 원래 오류 응답이 실패하지 않도록 생략합니다.
+            }
+        }
         problem.setProperty("timestamp", OffsetDateTime.now().toString());
         return problem;
     }

@@ -114,7 +114,14 @@
             <scope>test</scope>
         </dependency>
 
-        <!-- 테스트 : 응답 JSON 파싱 (버전은 jackson-bom 관리) -->
+        <!-- 응답 본문 검증 -->
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <version>3.1.9</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- 기존 Spring 6 MockMvc의 HTTP 변환기 전용 -->
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>

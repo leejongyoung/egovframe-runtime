@@ -1,14 +1,12 @@
 package org.egovframe.rte.ptl.reactive.exception;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 
-import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -37,11 +35,7 @@ public class EgovExceptionHandlerResponseTest {
     }
 
     private static List<String> fieldNames(JsonNode node) {
-        List<String> names = new ArrayList<>();
-        for (Iterator<String> it = node.fieldNames(); it.hasNext(); ) {
-            names.add(it.next());
-        }
-        return names;
+        return List.copyOf(node.propertyNames());
     }
 
     @Test
@@ -52,7 +46,7 @@ public class EgovExceptionHandlerResponseTest {
         JsonNode body = body(exchange);
         assertEquals(List.of("timestamp", "status", "code", "message"), fieldNames(body), "기존 형식의 필드가 그대로여야 한다");
         assertTrue(body.get("status").isInt(), "status 는 정수여야 한다: " + body);
-        assertEquals("업무 오류가 발생했습니다", body.get("message").asText());
+        assertEquals("업무 오류가 발생했습니다", body.get("message").asString());
         assertNull(body.get("type"), "기본값에서는 Problem Details 필드가 없어야 한다");
     }
 
@@ -62,7 +56,7 @@ public class EgovExceptionHandlerResponseTest {
 
         JsonNode body = body(exchange);
         assertEquals(500, body.get("status").asInt());
-        assertFalse(body.get("message").asText().contains("oracle"), "내부 정보가 응답에 노출되면 안 된다: " + body);
+        assertFalse(body.get("message").asString().contains("oracle"), "내부 정보가 응답에 노출되면 안 된다: " + body);
     }
 
     @Test
@@ -77,10 +71,10 @@ public class EgovExceptionHandlerResponseTest {
         assertEquals("problem+json", contentType.getSubtype());
         JsonNode body = body(exchange);
         assertEquals(List.of("type", "title", "status", "detail", "code", "timestamp"), fieldNames(body));
-        assertEquals("about:blank", body.get("type").asText());
+        assertEquals("about:blank", body.get("type").asString());
         assertEquals(400, body.get("status").asInt());
-        assertEquals("Bad Request", body.get("title").asText());
-        assertEquals("검증에 실패했습니다", body.get("detail").asText());
+        assertEquals("Bad Request", body.get("title").asString());
+        assertEquals("검증에 실패했습니다", body.get("detail").asString());
     }
 
     @Test

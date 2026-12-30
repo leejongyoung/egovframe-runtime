@@ -37,8 +37,9 @@
         </dependency>
         <!-- JDBC 세그먼트 조회의 metadata JSON 복원(직접 import) -->
         <dependency>
-            <groupId>com.fasterxml.jackson.core</groupId>
+            <groupId>tools.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
+            <version>3.1.9</version>
         </dependency>
         <dependency>
             <groupId>org.slf4j</groupId>

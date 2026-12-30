@@ -1,0 +1,44 @@
+{
+  "openapi": "3.0.1",
+  "info": {"title": "민원 접수", "version": "1"},
+  "paths": {
+    "/items": {
+      "post": {
+        "operationId": "submit",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Receipt"}}}},
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Receipt"}}}},
+          "400": {"description": "Bad Request", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}},
+          "405": {"description": "Method Not Allowed", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Receipt": {
+        "type": "object",
+        "required": ["officeName", "received", "state"],
+        "properties": {
+          "officeName": {"type": "string"},
+          "received": {"type": "string", "format": "date"},
+          "state": {"type": "string", "enum": ["RECEIVED", "RETURNED"]},
+          "memo": {"type": "string", "nullable": true}
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "required": ["detail", "instance", "status", "timestamp", "title", "type"],
+        "properties": {
+          "type": {"type": "string", "format": "uri"},
+          "title": {"type": "string"},
+          "status": {"type": "integer", "format": "int32"},
+          "detail": {"type": "string"},
+          "instance": {"type": "string", "format": "uri"},
+          "timestamp": {"type": "string", "format": "date-time"},
+          "messageKey": {"type": "string"}
+        }
+      }
+    }
+  }
+}

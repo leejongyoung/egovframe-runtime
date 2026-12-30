@@ -15,8 +15,8 @@
  */
 package org.egovframe.rte.ptl.reactive.exception;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.TypeMismatchException;
@@ -244,7 +244,7 @@ public class EgovExceptionHandler implements WebExceptionHandler {
         byte[] payload;
         try {
             payload = OBJECT_MAPPER.writeValueAsBytes(body);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             // 문자열·정수와 문자열 맵 목록만 담는 맵이라 실제 발생하지 않지만 응답 누락 방지를 위해 최소 본문으로 대체
             LOGGER.error("Failed to serialize error response body", e);
             payload = ("{\"status\":" + status + "}").getBytes(StandardCharsets.UTF_8);

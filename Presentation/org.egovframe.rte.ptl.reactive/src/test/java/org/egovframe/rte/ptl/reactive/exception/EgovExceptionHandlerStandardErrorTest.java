@@ -1,7 +1,7 @@
 package org.egovframe.rte.ptl.reactive.exception;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -139,9 +139,9 @@ public class EgovExceptionHandlerStandardErrorTest {
             assertEquals(expected[i], withHandler.getStatus().value(), "처리기를 붙여도 같은 상태여야 한다 #" + i);
             JsonNode body = json(withHandler);
             assertEquals(expected[i], body.path("status").asInt(), "기본 형식 status #" + i);
-            assertEquals(codes[i], body.path("code").asText(), "상태에 대응하는 오류 코드 #" + i);
+            assertEquals(codes[i], body.path("code").asString(), "상태에 대응하는 오류 코드 #" + i);
             assertNotNull(body.get("timestamp"));
-            assertFalse(body.path("message").asText().isEmpty());
+            assertFalse(body.path("message").asString().isEmpty());
         }
     }
 
@@ -162,7 +162,7 @@ public class EgovExceptionHandlerStandardErrorTest {
         String malformed = text(result(request(egov, 2)));
         assertFalse(malformed.contains("Unexpected character"), malformed);
         assertFalse(malformed.contains("Decoding"), malformed);
-        assertFalse(malformed.contains("com.fasterxml"), malformed);
+        assertFalse(malformed.contains("jackson"), malformed);
     }
 
     @Test
@@ -174,9 +174,9 @@ public class EgovExceptionHandlerStandardErrorTest {
         assertTrue(String.valueOf(result.getResponseHeaders().getContentType()).contains("application/problem+json"));
         assertNotNull(result.getResponseHeaders().getFirst(HttpHeaders.ALLOW));
         JsonNode body = json(result);
-        assertEquals("Method Not Allowed", body.path("title").asText());
+        assertEquals("Method Not Allowed", body.path("title").asString());
         assertEquals(405, body.path("status").asInt());
-        assertEquals("E008", body.path("code").asText());
+        assertEquals("E008", body.path("code").asString());
     }
 
     @Test
@@ -189,7 +189,7 @@ public class EgovExceptionHandlerStandardErrorTest {
         EntityExchangeResult<byte[]> result = result(limited.post().uri("/items")
                 .contentType(MediaType.APPLICATION_JSON).bodyValue(big).exchange());
         assertEquals(413, result.getStatus().value());
-        assertEquals("E013", json(result).path("code").asText());
+        assertEquals("E013", json(result).path("code").asString());
     }
 
     @Test
@@ -199,11 +199,11 @@ public class EgovExceptionHandlerStandardErrorTest {
         assertEquals(409, conflict.getStatus().value());
         JsonNode body = json(conflict);
         assertEquals(409, body.path("status").asInt());
-        assertEquals("E001", body.path("code").asText());
+        assertEquals("E001", body.path("code").asString());
         assertFalse(text(conflict).contains("secret-key"), "사유 문구도 일반화한다");
         EntityExchangeResult<byte[]> badGateway = result(egov.get().uri("/bad-gateway").exchange());
         assertEquals(502, badGateway.getStatus().value());
-        assertEquals("E021", json(badGateway).path("code").asText());
+        assertEquals("E021", json(badGateway).path("code").asString());
         assertFalse(text(badGateway).contains("secret-host"), "5xx 사유 문구는 내부 정보일 수 있다");
     }
 
@@ -217,17 +217,17 @@ public class EgovExceptionHandlerStandardErrorTest {
                     .contentType(MediaType.APPLICATION_JSON).bodyValue(invalid).exchange());
             assertEquals(400, result.getStatus().value());
             JsonNode body = json(result);
-            assertEquals("E001", body.path("code").asText());
+            assertEquals("E001", body.path("code").asString());
             assertEquals(400, body.path("status").asInt());
             assertNotNull(body.get("timestamp"));
             assertNotNull(body.get(problemDetail ? "detail" : "message"), "기존 필드는 그대로다");
             if (problemDetail) {
-                assertEquals("Validation Failed", body.path("title").asText(), "서블릿 MVC 와 같은 제목");
+                assertEquals("Validation Failed", body.path("title").asString(), "서블릿 MVC 와 같은 제목");
             }
             JsonNode errors = body.path("errors");
             assertEquals(2, errors.size(), errors.toString());
             Set<String> fields = new HashSet<>();
-            errors.forEach(error -> fields.add(error.path("field").asText()));
+            errors.forEach(error -> fields.add(error.path("field").asString()));
             assertEquals(Set.of("name", "code"), fields);
             assertFalse(text(result).contains("TOOLONG-secret"), "거부된 값은 싣지 않는다");
         }
@@ -240,11 +240,11 @@ public class EgovExceptionHandlerStandardErrorTest {
         assertEquals(400, sized.getStatus().value());
         JsonNode errors = json(sized).path("errors");
         assertEquals(1, errors.size(), errors.toString());
-        assertEquals("size", errors.get(0).path("field").asText());
+        assertEquals("size", errors.get(0).path("field").asString());
         assertFalse(errors.toString().contains("500"), "거부된 값은 싣지 않는다");
         EntityExchangeResult<byte[]> paged = result(egov.get().uri("/paged?page-size=0").exchange());
         assertEquals(400, paged.getStatus().value());
-        assertEquals("page-size", json(paged).path("errors").get(0).path("field").asText());
+        assertEquals("page-size", json(paged).path("errors").get(0).path("field").asString());
     }
 
     @Test
@@ -252,9 +252,9 @@ public class EgovExceptionHandlerStandardErrorTest {
         EntityExchangeResult<byte[]> result = result(client(new EgovExceptionHandler()).get().uri("/items/abc-secret").exchange());
         assertEquals(400, result.getStatus().value());
         JsonNode body = json(result);
-        assertEquals("E002", body.path("code").asText());
-        assertEquals("id", body.path("errors").get(0).path("field").asText());
-        assertEquals("Invalid value.", body.path("errors").get(0).path("message").asText());
+        assertEquals("E002", body.path("code").asString());
+        assertEquals("id", body.path("errors").get(0).path("field").asString());
+        assertEquals("Invalid value.", body.path("errors").get(0).path("message").asString());
         assertFalse(text(result).contains("abc-secret"), text(result));
         assertFalse(text(result).contains("java.lang"), text(result));
     }
@@ -270,10 +270,10 @@ public class EgovExceptionHandlerStandardErrorTest {
         byte[] invalid = MAPPER.writeValueAsBytes(Map.of("name", " ", "code", "ok"));
         JsonNode bodyErrors = json(result(egov.post().uri("/items").header(HttpHeaders.ACCEPT_LANGUAGE, "ko")
                 .contentType(MediaType.APPLICATION_JSON).bodyValue(invalid).exchange())).path("errors");
-        assertEquals("이름은 필수입니다", bodyErrors.get(0).path("message").asText());
+        assertEquals("이름은 필수입니다", bodyErrors.get(0).path("message").asString());
         JsonNode typeErrors = json(result(egov.get().uri("/items/abc").header(HttpHeaders.ACCEPT_LANGUAGE, "ko")
                 .exchange())).path("errors");
-        assertEquals("아이디 형식이 올바르지 않습니다", typeErrors.get(0).path("message").asText());
+        assertEquals("아이디 형식이 올바르지 않습니다", typeErrors.get(0).path("message").asString());
     }
 
     @Test

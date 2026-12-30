@@ -24,8 +24,9 @@ import java.util.regex.Pattern;
 import org.egovframe.rte.ai.langchain4j.etl.EgovLangChain4jMetadata;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.segment.TextSegment;
@@ -142,7 +143,7 @@ public final class EgovJdbcSegmentLookup implements EgovSegmentLookup {
 		}
 		try {
 			return EgovLangChain4jMetadata.toMetadata(objectMapper.readValue(json, MAP_TYPE));
-		} catch (java.io.IOException e) {
+		} catch (JacksonException e) {
 			throw new IllegalStateException("세그먼트 metadata JSON 을 읽지 못했습니다: " + e.getMessage(), e);
 		}
 	}

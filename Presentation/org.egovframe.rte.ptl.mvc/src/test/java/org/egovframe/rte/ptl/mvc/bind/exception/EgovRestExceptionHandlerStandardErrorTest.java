@@ -1,8 +1,8 @@
 package org.egovframe.rte.ptl.mvc.bind.exception;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.junit.jupiter.api.Test;
@@ -137,7 +137,7 @@ public class EgovRestExceptionHandlerStandardErrorTest {
             assertEquals("application/problem+json", withHandler.getContentType(), "problem+json #" + i);
             JsonNode node = body(withHandler);
             assertEquals(expected[i], node.path("status").asInt());
-            assertNotNull(node.path("timestamp").textValue(), "timestamp 확장 필드 #" + i);
+            assertNotNull(node.path("timestamp").stringValue(), "timestamp 확장 필드 #" + i);
         }
     }
 
@@ -148,7 +148,7 @@ public class EgovRestExceptionHandlerStandardErrorTest {
         String allow = response.getHeader("Allow");
         assertNotNull(allow, "405 는 Allow 헤더를 가져야 한다");
         assertTrue(allow.contains("POST"), allow);
-        assertEquals("The request method is not supported for this resource.", body(response).path("detail").asText());
+        assertEquals("The request method is not supported for this resource.", body(response).path("detail").asString());
     }
 
     @Test
@@ -157,15 +157,15 @@ public class EgovRestExceptionHandlerStandardErrorTest {
         assertEquals(404, response.getStatus());
         String content = bodyWithoutInstance(response);
         assertFalse(content.contains("nope-secret-path"), content);
-        assertEquals("The requested resource was not found.", body(response).path("detail").asText());
-        assertEquals("/nope-secret-path", body(response).path("instance").asText(), "instance 는 Spring 표준 동작(종전과 같음)");
+        assertEquals("The requested resource was not found.", body(response).path("detail").asString());
+        assertEquals("/nope-secret-path", body(response).path("instance").asString(), "instance 는 Spring 표준 동작(종전과 같음)");
     }
 
     @Test
     public void 필수_파라미터_누락은_400이고_일반화_문구다() throws Exception {
         MockHttpServletResponse response = perform(egov, get("/search"));
         assertEquals(400, response.getStatus());
-        assertEquals("The request is invalid.", body(response).path("detail").asText());
+        assertEquals("The request is invalid.", body(response).path("detail").asString());
     }
 
     @Test
@@ -175,7 +175,7 @@ public class EgovRestExceptionHandlerStandardErrorTest {
         String content = bodyWithoutInstance(response);
         assertFalse(content.contains("abc-secret"), content);
         assertFalse(content.contains("java.lang.Long"), content);
-        assertEquals("id", body(response).path("errors").get(0).path("field").asText());
+        assertEquals("id", body(response).path("errors").get(0).path("field").asString());
     }
 
     @Test
@@ -185,7 +185,7 @@ public class EgovRestExceptionHandlerStandardErrorTest {
         String content = response.getContentAsString(StandardCharsets.UTF_8);
         assertFalse(content.contains("zz-secret"), content);
         assertFalse(content.contains("java.lang"), content);
-        assertEquals("size", body(response).path("errors").get(0).path("field").asText());
+        assertEquals("size", body(response).path("errors").get(0).path("field").asString());
     }
 
     @Test
@@ -195,11 +195,11 @@ public class EgovRestExceptionHandlerStandardErrorTest {
         MockHttpServletResponse response = perform(egov, get("/sized").param("size", rejectedSize));
         assertEquals(400, response.getStatus());
         JsonNode node = body(response);
-        assertEquals("Validation Failed", node.path("title").asText());
+        assertEquals("Validation Failed", node.path("title").asString());
         JsonNode errors = node.path("errors");
         assertEquals(1, errors.size(), errors.toString());
-        assertEquals("size", errors.get(0).path("field").asText());
-        assertFalse(errors.get(0).path("message").asText().isEmpty());
+        assertEquals("size", errors.get(0).path("field").asString());
+        assertFalse(errors.get(0).path("message").asString().isEmpty());
         assertFalse(response.getContentAsString(StandardCharsets.UTF_8).contains(rejectedSize), "거부된 값은 싣지 않는다");
     }
 
@@ -207,7 +207,7 @@ public class EgovRestExceptionHandlerStandardErrorTest {
     public void 메서드_검증_필드_이름은_요청_파라미터_이름이다() throws Exception {
         MockHttpServletResponse response = perform(egov, get("/paged").param("page-size", "0"));
         assertEquals(400, response.getStatus());
-        assertEquals("page-size", body(response).path("errors").get(0).path("field").asText());
+        assertEquals("page-size", body(response).path("errors").get(0).path("field").asString());
     }
 
     @Test
@@ -233,6 +233,6 @@ public class EgovRestExceptionHandlerStandardErrorTest {
         assertEquals(500, response.getStatus());
         String content = response.getContentAsString(StandardCharsets.UTF_8);
         assertFalse(content.contains("secret internal detail"), content);
-        assertEquals("An internal server error has occurred.", body(response).path("detail").asText());
+        assertEquals("An internal server error has occurred.", body(response).path("detail").asString());
     }
 }

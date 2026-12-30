@@ -1,0 +1,38 @@
+name: Spring 7 JSON contracts
+on:
+  push:
+    branches: [test/spring7-json-contracts]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    if: github.repository == 'leejongyoung/egovframe-runtime'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ['17', '21', '25']
+        boot: ['4.1.4', '4.2.1']
+        include:
+          - java: '17'
+            boot: '3.5.16'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+          cache-dependency-path: verification/json/pom.xml
+      - if: matrix.boot == '3.5.16'
+        run: |
+          git fetch --depth=1 origin c6ce9dfcb976cc794c086f4bc4525b9e2bfe8018
+          git archive FETCH_HEAD AI Foundation Presentation | tar -x
+      - run: mvn -B -ntp -V -f verification/json -Dboot.version=${{ matrix.boot }} clean verify
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: json-${{ matrix.boot }}-jdk-${{ matrix.java }}
+          path: verification/json/target/surefire-reports/TEST-*.xml
+          if-no-files-found: error

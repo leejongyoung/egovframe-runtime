@@ -86,16 +86,15 @@
 
         <!-- JSON (오류 응답 직렬화) -->
         <dependency>
-            <groupId>com.fasterxml.jackson.core</groupId>
-            <artifactId>jackson-core</artifactId>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <version>3.1.9</version>
         </dependency>
+        <!-- 기존 Spring 6 WebTestClient의 요청 코덱 전용 -->
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.fasterxml.jackson.core</groupId>
-            <artifactId>jackson-annotations</artifactId>
+            <scope>test</scope>
         </dependency>
 
         <!-- Commons & Utils -->
