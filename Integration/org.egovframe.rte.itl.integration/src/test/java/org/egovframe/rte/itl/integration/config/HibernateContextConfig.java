@@ -1,16 +1,17 @@
 package org.egovframe.rte.itl.integration.config;
 
+import jakarta.persistence.EntityManagerFactory;
 import org.egovframe.rte.itl.integration.metadata.dao.hibernate.*;
-import org.hibernate.SessionFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
-import org.springframework.orm.hibernate5.HibernateTransactionManager;
-import org.springframework.orm.hibernate5.LocalSessionFactoryBean;
+import org.springframework.orm.jpa.JpaTransactionManager;
+import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
+import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 
 import javax.sql.DataSource;
-import java.util.Properties;
+import java.util.Map;
 
 @Configuration
 public class HibernateContextConfig {
@@ -19,37 +20,31 @@ public class HibernateContextConfig {
     public DataSource dataSource() {
         return new EmbeddedDatabaseBuilder()
                 .setType(EmbeddedDatabaseType.HSQL)
+                .generateUniqueName(true)
                 .build();
     }
 
-    @Bean(name = "sessionFactory")
-    public LocalSessionFactoryBean sessionFactory() {
-        Properties properties = new Properties();
-        properties.put("hibernate.format_sql", "false");
-        properties.put("hibernate.hbm2ddl.auto", "create-drop");
-        properties.put("hibernate.id.new_generator_mappings", "true");
-        properties.put("hibernate.dialect", "org.hibernate.dialect.HSQLDialect");
-
-        LocalSessionFactoryBean factoryBean = new LocalSessionFactoryBean();
-        factoryBean.setDataSource(dataSource());
-        factoryBean.setPackagesToScan("org.egovframe.rte.itl.integration");
-        factoryBean.setMappingResources(
-                "/org/egovframe/rte/itl/integration/metadata/dao/hibernate/OrganizationDefinition.hbm.xml",
-                "/org/egovframe/rte/itl/integration/metadata/dao/hibernate/SystemDefinition.hbm.xml",
-                "/org/egovframe/rte/itl/integration/metadata/dao/hibernate/ServiceDefinition.hbm.xml",
-                "/org/egovframe/rte/itl/integration/metadata/dao/hibernate/RecordTypeDefinition.hbm.xml",
-                "/org/egovframe/rte/itl/integration/metadata/dao/hibernate/IntegrationDefinition.hbm.xml"
+    @Bean
+    public LocalContainerEntityManagerFactoryBean entityManagerFactory(DataSource dataSource) {
+        String path = "org/egovframe/rte/itl/integration/metadata/dao/hibernate/";
+        LocalContainerEntityManagerFactoryBean factory = new LocalContainerEntityManagerFactoryBean();
+        factory.setDataSource(dataSource);
+        factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
+        factory.setPackagesToScan("org.egovframe.rte.itl.integration");
+        factory.setMappingResources(
+                path + "OrganizationDefinition.hbm.xml",
+                path + "SystemDefinition.hbm.xml",
+                path + "ServiceDefinition.hbm.xml",
+                path + "RecordTypeDefinition.hbm.xml",
+                path + "IntegrationDefinition.hbm.xml"
         );
-        factoryBean.setHibernateProperties(properties);
-
-        return factoryBean;
+        factory.setJpaPropertyMap(Map.of("hibernate.hbm2ddl.auto", "create-drop"));
+        return factory;
     }
 
-    @Bean(name = "transactionManager")
-    public HibernateTransactionManager transactionManager(SessionFactory sessionFactory) {
-        HibernateTransactionManager txManager = new HibernateTransactionManager();
-        txManager.setSessionFactory(sessionFactory);
-        return txManager;
+    @Bean
+    public JpaTransactionManager transactionManager(EntityManagerFactory entityManagerFactory) {
+        return new JpaTransactionManager(entityManagerFactory);
     }
 
     @Bean(name = "hibernateIntegrationDefinitionDao")
