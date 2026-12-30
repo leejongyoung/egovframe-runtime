@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans https://www.springframework.org/schema/beans/spring-beans.xsd">
+    <bean id="previous.reader" class="org.springframework.batch.infrastructure.item.database.JdbcCursorItemReader" scope="step">
+        <constructor-arg index="0" ref="dataSource"/>
+        <constructor-arg index="1" value="select item from (values (1), (2), (3)) t(item) order by item"/>
+        <constructor-arg index="2">
+            <bean class="org.springframework.jdbc.core.BeanPropertyRowMapper">
+                <property name="mappedClass" value="org.egovframe.transition.Batch6Test$Entry"/>
+            </bean>
+        </constructor-arg>
+    </bean>
+</beans>

@@ -4,6 +4,7 @@ import java.util.Map;
 
 import org.egovframe.rte.bat.core.operation.EgovBatch5JobKeyGenerator;
 import org.egovframe.rte.bat.core.operation.EgovJobExecutionPolicyLauncher;
+import org.egovframe.rte.bat.item.DefaultItemXmlInitializer;
 import org.egovframe.rte.itl.integration.message.simple.SimpleMessage;
 import org.egovframe.rte.psl.data.jpa.audit.EgovMdcAuditorAware;
 import org.springframework.batch.core.configuration.annotation.EnableBatchProcessing;
@@ -13,6 +14,8 @@ import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.ImportResource;
 import org.springframework.core.task.SyncTaskExecutor;
 import org.springframework.data.jpa.repository.config.EnableJpaAuditing;
 import org.springframework.integration.channel.DirectChannel;
@@ -24,7 +27,13 @@ import org.springframework.integration.dsl.IntegrationFlow;
 @EnableJpaAuditing
 @EnableBatchProcessing
 @EnableJdbcJobRepository
+@ImportResource("classpath:legacy-batch6-cursor.xml")
 class Candidate {
+    @Configuration(proxyBeanMethods = false)
+    @ImportResource(value = "classpath:legacy-cursor.xml", reader = DefaultItemXmlInitializer.Reader.class)
+    static class LegacyBatch5 {
+    }
+
     @Bean
     EgovMdcAuditorAware auditor() {
         return new EgovMdcAuditorAware();

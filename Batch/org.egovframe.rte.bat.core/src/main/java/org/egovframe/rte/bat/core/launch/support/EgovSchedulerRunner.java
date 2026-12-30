@@ -15,6 +15,7 @@
  */
 package org.egovframe.rte.bat.core.launch.support;
 
+import org.egovframe.rte.bat.item.DefaultItemXmlInitializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.support.ClassPathXmlApplicationContext;
@@ -134,6 +135,7 @@ public class EgovSchedulerRunner {
 
         // ApplicationContext 생성
         ClassPathXmlApplicationContext context = new ClassPathXmlApplicationContext(locations, false);
+        new DefaultItemXmlInitializer().initialize(context);
         context.refresh();
         LOGGER.debug("### EgovSchedulerRunner start() Running Time: {} seconds ", delayTime / 1000);
 

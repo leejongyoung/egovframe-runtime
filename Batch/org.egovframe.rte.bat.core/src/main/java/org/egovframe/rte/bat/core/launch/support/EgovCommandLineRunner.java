@@ -15,6 +15,7 @@
  */
 package org.egovframe.rte.bat.core.launch.support;
 
+import org.egovframe.rte.bat.item.DefaultItemXmlInitializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.batch.core.BatchStatus;
@@ -37,7 +38,6 @@ import org.springframework.batch.core.launch.support.SimpleJvmExitCodeMapper;
 import org.springframework.batch.core.launch.support.SystemExiter;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
-import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.support.ClassPathXmlApplicationContext;
 import org.springframework.util.Assert;
 import org.springframework.util.ObjectUtils;
@@ -213,7 +213,9 @@ public class EgovCommandLineRunner {
      */
     public int start(String jobPath, String jobIdentifier, String[] parameters, Set<String> opts) {
 
-        try (ConfigurableApplicationContext context = new ClassPathXmlApplicationContext(jobPath)) {
+        try (var context = new ClassPathXmlApplicationContext(new String[]{jobPath}, false)) {
+            new DefaultItemXmlInitializer().initialize(context);
+            context.refresh();
             // 생성된 ApplicationContext 의 빈을 이 runner 에 autowire(byType)
             context.getAutowireCapableBeanFactory().autowireBeanProperties(this, AutowireCapableBeanFactory.AUTOWIRE_BY_TYPE, false);
 
@@ -227,7 +229,8 @@ public class EgovCommandLineRunner {
             String jobName = jobIdentifier;
 
             // JobParameters 생성
-            JobParameters jobParameters = jobParametersConverter.getJobParameters(StringUtils.splitArrayElementsIntoProperties(parameters, "="));
+            JobParameters jobParameters = ObjectUtils.isEmpty(parameters) ? new JobParameters()
+                    : jobParametersConverter.getJobParameters(StringUtils.splitArrayElementsIntoProperties(parameters, "="));
             Assert.isTrue(ObjectUtils.isEmpty(parameters) || !jobParameters.isEmpty(), "Invalid JobParameters " + Arrays.asList(parameters) + ". If parameters are provided they should be in the form name=value (no whitespace).");
 
             // Batch Job 정지

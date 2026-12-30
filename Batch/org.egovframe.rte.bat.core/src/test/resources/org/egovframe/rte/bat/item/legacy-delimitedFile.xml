@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- DefaultItemReader / DefaultItemWriter @4659a6d58c -->
+<beans xmlns="http://www.springframework.org/schema/beans" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans https://www.springframework.org/schema/beans/spring-beans.xsd">
+<bean id="transfer.reader" class="org.springframework.batch.infrastructure.item.file.FlatFileItemReader" scope="step">
+  <constructor-arg index="0" value="#{jobParameters['transfer.reader.resource.name']}" />
+  <constructor-arg index="1">
+    <bean class="org.egovframe.rte.bat.core.item.file.mapping.EgovDefaultLineMapper">
+      <property name="lineTokenizer">
+        <bean class="org.egovframe.rte.bat.core.item.file.transform.EgovDelimitedLineTokenizer">
+          <property name="delimiter" value="|" />
+        </bean>
+      </property>
+      <property name="objectMapper">
+        <bean class="org.egovframe.rte.bat.core.item.file.mapping.EgovObjectMapper">
+          <property name="type" value="org.egovframe.rte.bat.item.DefaultItemRestartTest$Row" />
+          <property name="names" value="code,label" />
+        </bean>
+      </property>
+    </bean>
+  </constructor-arg>
+</bean>
+<bean id="transfer.writer" class="org.springframework.batch.infrastructure.item.file.FlatFileItemWriter" scope="step">
+  <constructor-arg index="0" value="#{jobParameters['transfer.writer.resource.name']}" />
+  <constructor-arg index="1">
+    <bean class="org.springframework.batch.infrastructure.item.file.transform.DelimitedLineAggregator">
+      <property name="delimiter" value="|" />
+      <property name="fieldExtractor">
+        <bean class="org.egovframe.rte.bat.core.item.file.transform.EgovFieldExtractor">
+          <property name="names" value="code,label" />
+        </bean>
+      </property>
+    </bean>
+  </constructor-arg>
+</bean>
+</beans>

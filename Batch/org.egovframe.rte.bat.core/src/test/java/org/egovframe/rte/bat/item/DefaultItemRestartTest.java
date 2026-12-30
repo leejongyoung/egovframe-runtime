@@ -1,10 +1,12 @@
 package org.egovframe.rte.bat.item;
 
+import org.egovframe.rte.bat.core.launch.support.EgovCommandLineRunner;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.configuration.support.MapJobRegistry;
+import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecution;
 import org.springframework.batch.core.job.JobInstance;
 import org.springframework.batch.core.job.builder.JobBuilder;
@@ -14,28 +16,35 @@ import org.springframework.batch.core.launch.support.TaskExecutorJobOperator;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.repository.support.JdbcJobRepositoryFactoryBean;
 import org.springframework.batch.core.scope.StepScope;
+import org.springframework.batch.core.scope.context.StepSynchronizationManager;
 import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.core.step.builder.StepBuilder;
 import org.springframework.batch.infrastructure.item.Chunk;
 import org.springframework.batch.infrastructure.item.ExecutionContext;
 import org.springframework.batch.infrastructure.item.ItemStreamException;
 import org.springframework.batch.infrastructure.item.ItemStreamReader;
+import org.springframework.batch.infrastructure.item.ItemStreamWriter;
 import org.springframework.batch.infrastructure.item.ItemWriter;
 import org.springframework.beans.factory.xml.XmlBeanDefinitionReader;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.Resource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
 
+import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -60,6 +69,7 @@ class DefaultItemRestartTest {
     private JobParameters parameters;
     private Path output;
     private List<String> lines;
+    private Resource legacyXml;
 
     @AfterEach
     void shutdown() {
@@ -89,8 +99,9 @@ class DefaultItemRestartTest {
             output = dir.resolve("출력 & 결과.txt");
             lines = ROWS;
             if (CSV.equals(type)) {
-                lines = ROWS.stream().map(row -> row.substring(0, 2) + "&" + row.substring(2)).toList();
-                args.addString("transfer.reader.delimiter", "&").addString("transfer.writer.delimiter", "&");
+                String delimiter = legacyXml == null ? "&" : "|";
+                lines = ROWS.stream().map(row -> row.substring(0, 2) + delimiter + row.substring(2)).toList();
+                args.addString("transfer.reader.delimiter", delimiter).addString("transfer.writer.delimiter", delimiter);
             } else {
                 args.addString("transfer.reader.columns", "1-2,3-4").addString("transfer.writer.field.ranges", "2,2");
             }
@@ -105,14 +116,55 @@ class DefaultItemRestartTest {
         return new StepExecution(1L, STEP, new JobExecution(1L, new JobInstance(1L, "copy"), parameters));
     }
 
+    private Resource generatedXml(DefaultItemReader<Row> reader, DefaultItemWriter<Row> writer) throws Exception {
+        reader.beforeStep(configuration());
+        writer.beforeStep(configuration());
+        String definitions = """
+                <beans xmlns="http://www.springframework.org/schema/beans" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                       xsi:schemaLocation="http://www.springframework.org/schema/beans https://www.springframework.org/schema/beans/spring-beans.xsd">
+                  %s%s
+                </beans>
+                """.formatted(reader.xmlConfig(), writer.xmlConfig());
+        return new ByteArrayResource(definitions.getBytes(StandardCharsets.UTF_8));
+    }
+
+    static class CliConfig {
+        @Bean
+        static StepScope stepScope() {
+            return new StepScope();
+        }
+
+        @Bean
+        static JobRepository repository(DataSource db) throws Exception {
+            var factory = new JdbcJobRepositoryFactoryBean();
+            factory.setDataSource(db);
+            factory.setTransactionManager(new DataSourceTransactionManager(db));
+            factory.afterPropertiesSet();
+            return factory.getObject();
+        }
+
+        @Bean
+        static TaskExecutorJobOperator operator(JobRepository repository, Job job) throws Exception {
+            var registry = new MapJobRegistry();
+            registry.register(job);
+            var operator = new TaskExecutorJobOperator();
+            operator.setJobRepository(repository);
+            operator.setJobRegistry(registry);
+            return operator;
+        }
+
+        @Bean
+        Job copy(DataSource db, JobRepository repository, ItemStreamReader<Row> reader, ItemStreamWriter<Row> writer) {
+            var step = new StepBuilder(STEP, repository).<Row, Row>chunk(3)
+                    .transactionManager(new DataSourceTransactionManager(db)).reader(reader).writer(writer).build();
+            return new JobBuilder("copy", repository).start(step).build();
+        }
+    }
+
     @SuppressWarnings("unchecked")
     private JobExecution run(boolean xml, JobExecution previous, String stopAt) throws Exception {
         var tx = new DataSourceTransactionManager(db);
-        var factory = new JdbcJobRepositoryFactoryBean();
-        factory.setDataSource(db);
-        factory.setTransactionManager(tx);
-        factory.afterPropertiesSet();
-        JobRepository repository = factory.getObject();
+        JobRepository repository = CliConfig.repository(db);
         var directReader = new DefaultItemReader<Row>();
         var directWriter = new DefaultItemWriter<Row>();
         directReader.setDataSource(db);
@@ -121,17 +173,11 @@ class DefaultItemRestartTest {
         ItemWriter<Row> writer = directWriter;
         try (var beans = new GenericApplicationContext()) {
             if (xml) {
-                directReader.beforeStep(configuration());
-                directWriter.beforeStep(configuration());
-                String definitions = """
-                        <beans xmlns="http://www.springframework.org/schema/beans" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                               xsi:schemaLocation="http://www.springframework.org/schema/beans https://www.springframework.org/schema/beans/spring-beans.xsd">
-                          %s%s
-                        </beans>
-                        """.formatted(directReader.xmlConfig(), directWriter.xmlConfig());
                 beans.getBeanFactory().registerSingleton("dataSource", db);
+                new DefaultItemXmlInitializer().initialize(beans);
                 beans.addBeanFactoryPostProcessor(new StepScope());
-                new XmlBeanDefinitionReader(beans).loadBeanDefinitions(new ByteArrayResource(definitions.getBytes(StandardCharsets.UTF_8)));
+                Resource resource = legacyXml != null ? legacyXml : generatedXml(directReader, directWriter);
+                new XmlBeanDefinitionReader(beans).loadBeanDefinitions(resource);
                 beans.refresh();
                 reader = beans.getBean("transfer.reader", ItemStreamReader.class);
                 writer = beans.getBean("transfer.writer", ItemWriter.class);
@@ -144,11 +190,7 @@ class DefaultItemRestartTest {
                         return row;
                     }).writer(writer).build();
             var job = new JobBuilder("copy", repository).start(step).build();
-            var registry = new MapJobRegistry();
-            registry.register(job);
-            var operator = new TaskExecutorJobOperator();
-            operator.setJobRepository(repository);
-            operator.setJobRegistry(registry);
+            var operator = CliConfig.operator(repository, job);
             operator.afterPropertiesSet();
             var execution = previous == null ? operator.start(job, parameters)
                     : operator.restart(repository.getJobExecution(previous.getId()));
@@ -190,6 +232,82 @@ class DefaultItemRestartTest {
     @Test void fixedXmlDirectXml() throws Exception { alternate(FIXED, true); }
     @Test void jdbcDirectXmlDirect() throws Exception { alternate(DB, false); }
     @Test void jdbcXmlDirectXml() throws Exception { alternate(DB, true); }
+
+    private void useLegacyXml(String type, boolean xmlFirst) throws Exception {
+        legacyXml = new ClassPathResource("legacy-" + type + ".xml", getClass());
+        alternate(type, xmlFirst);
+    }
+
+    @Test void delimitedDirectOldXmlDirect() throws Exception { useLegacyXml(CSV, false); }
+    @Test void delimitedOldXmlDirectOldXml() throws Exception { useLegacyXml(CSV, true); }
+    @Test void fixedDirectOldXmlDirect() throws Exception { useLegacyXml(FIXED, false); }
+    @Test void fixedOldXmlDirectOldXml() throws Exception { useLegacyXml(FIXED, true); }
+    @Test void jdbcDirectOldXmlDirect() throws Exception { useLegacyXml(DB, false); }
+    @Test void jdbcOldXmlDirectOldXml() throws Exception { useLegacyXml(DB, true); }
+
+    @Test
+    void cliRestartsFailedJobByIdWithOriginalXmlAndNoNewParameters() throws Exception {
+        legacyXml = new ClassPathResource("legacy-delimitedFile.xml", getClass());
+        prepare(CSV);
+        var failed = run(false, null, "05");
+        Path wrapper = dir.resolve("job.xml");
+        try (var connection = db.getConnection()) {
+            Files.writeString(wrapper, """
+                    <beans xmlns="http://www.springframework.org/schema/beans" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                           xmlns:context="http://www.springframework.org/schema/context"
+                           xsi:schemaLocation="http://www.springframework.org/schema/beans https://www.springframework.org/schema/beans/spring-beans.xsd
+                           http://www.springframework.org/schema/context https://www.springframework.org/schema/context/spring-context.xsd">
+                      <import resource="classpath:org/egovframe/rte/bat/item/legacy-delimitedFile.xml"/>
+                      <context:annotation-config/>
+                      <bean class="%s"/>
+                      <bean id="dataSource" class="org.springframework.jdbc.datasource.DriverManagerDataSource">
+                        <property name="url" value="%s"/>
+                        <property name="username" value="SA"/>
+                        <property name="password" value=""/>
+                      </bean>
+                    </beans>
+                    """.formatted(CliConfig.class.getName(), connection.getMetaData().getURL()));
+        }
+        int exit = new EgovCommandLineRunner().start(wrapper.toUri().toString(),
+                String.valueOf(failed.getId()), new String[0], Set.of("-restart"));
+        assertEquals(0, exit, EgovCommandLineRunner::getErrorMessage);
+        var resumed = CliConfig.repository(db).getLastJobExecution("copy", parameters);
+        assertEquals(BatchStatus.COMPLETED, resumed.getStatus());
+        assertEquals(failed.getJobInstance().getId(), resumed.getJobInstance().getId());
+        assertEquals(4, resumed.getStepExecutions().iterator().next().getWriteCount());
+        assertEquals(lines, Files.readAllLines(output));
+    }
+
+    @Test
+    void batch5FilePropertiesResumeWithoutChangingXml() throws Exception {
+        legacyXml = new ClassPathResource("legacy-batch5.xml", getClass());
+        alternate(CSV, false);
+    }
+
+    @Test
+    void oldXmlWithManualScopeRejectsConflictingPositionsBeforeOpeningFile() throws Exception {
+        legacyXml = new ClassPathResource("legacy-delimitedFile.xml", getClass());
+        prepare(CSV);
+        Files.write(output, lines);
+        var step = configuration();
+        var state = step.getExecutionContext();
+        state.putLong("FlatFileItemWriter.current.count", 0);
+        state.putLong("FlatFileItemWriter.written", 0);
+        state.putLong("scopedTarget.transfer.writer.current.count", Files.size(output));
+        state.putLong("scopedTarget.transfer.writer.written", lines.size());
+        StepSynchronizationManager.register(step);
+        try (var context = new GenericApplicationContext()) {
+            new DefaultItemXmlInitializer().initialize(context);
+            context.getBeanFactory().registerScope("step", new StepScope());
+            new XmlBeanDefinitionReader(context).loadBeanDefinitions(legacyXml);
+            context.refresh();
+            var writer = context.getBean("transfer.writer", ItemStreamWriter.class);
+            assertThrows(ItemStreamException.class, () -> writer.open(state));
+            assertEquals(lines, Files.readAllLines(output));
+        } finally {
+            StepSynchronizationManager.release();
+        }
+    }
 
     @Test
     void legacyFilePositionsStayInTheirOriginalNamespace() throws Exception {

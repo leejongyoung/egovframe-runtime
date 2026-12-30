@@ -26,8 +26,10 @@ import org.springframework.batch.infrastructure.item.file.transform.LineAggregat
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.core.ArgumentPreparedStatementSetter;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.util.ResourceUtils;
 
 import javax.sql.DataSource;
+import java.io.FileNotFoundException;
 
 /** 기본 위임체와 생성 XML이 같은 스텝 체크포인트를 사용하기 위한 스트림입니다. */
 public final class DefaultItemStreams {
@@ -55,11 +57,22 @@ public final class DefaultItemStreams {
         return found == null ? name : found;
     }
 
+    private static FileSystemResource file(String path) {
+        if (!path.startsWith(ResourceUtils.FILE_URL_PREFIX)) {
+            return new FileSystemResource(path);
+        }
+        try {
+            return new FileSystemResource(ResourceUtils.getFile(path));
+        } catch (FileNotFoundException e) {
+            throw new IllegalArgumentException("파일 경로를 해석할 수 없습니다: " + path, e);
+        }
+    }
+
     public static class FileReader<T> extends FlatFileItemReader<T> {
         private final String name;
 
         public FileReader(String path, LineMapper<T> mapper, String stepName) {
-            super(new FileSystemResource(path), mapper);
+            super(file(path), mapper);
             name = stepName + ".reader";
         }
 
@@ -92,7 +105,7 @@ public final class DefaultItemStreams {
         private final String name;
 
         public FileWriter(String path, LineAggregator<T> aggregator, String stepName) {
-            super(new FileSystemResource(path), aggregator);
+            super(file(path), aggregator);
             name = stepName + ".writer";
         }
 

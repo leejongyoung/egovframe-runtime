@@ -8,17 +8,23 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.JobInstance;
 import org.springframework.batch.core.job.builder.JobBuilder;
 import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.job.parameters.JobParametersBuilder;
 import org.springframework.batch.core.launch.JobExecutionAlreadyRunningException;
 import org.springframework.batch.core.launch.JobInstanceAlreadyCompleteException;
 import org.springframework.batch.core.repository.JobRepository;
+import org.springframework.batch.core.scope.context.StepSynchronizationManager;
+import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.core.step.builder.StepBuilder;
+import org.springframework.batch.infrastructure.item.ItemStreamReader;
 import org.springframework.batch.infrastructure.repeat.RepeatStatus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootVersion;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
 import org.springframework.core.SpringVersion;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -47,6 +53,42 @@ class Batch6Test {
                 org.springframework.data.jpa.repository.JpaRepository.class.getPackage().getImplementationVersion(),
                 org.hibernate.Version.getVersionString(),
                 org.springframework.integration.channel.DirectChannel.class.getPackage().getImplementationVersion());
+    }
+
+    public static class Entry {
+        private int item;
+        public void setItem(int item) { this.item = item; }
+    }
+
+    @Test
+    void importedBatch5CursorResumesDirectCheckpoint(@Autowired ApplicationContext application) throws Exception {
+        resumeCursor(application, "legacy");
+    }
+
+    @Test
+    void bootAutomaticallyResumesOldBatch6Xml(@Autowired ApplicationContext application) throws Exception {
+        resumeCursor(application, "previous");
+    }
+
+    private void resumeCursor(ApplicationContext application, String name) throws Exception {
+        var job = new JobExecution(1L, new JobInstance(1L, name), new JobParametersBuilder().toJobParameters());
+        var step = new StepExecution(1L, name, job);
+        var checkpoint = step.getExecutionContext();
+        checkpoint.putInt("JdbcCursorItemReader.read.count", 1);
+        StepSynchronizationManager.register(step);
+        try {
+            var cursor = application.getBean(name + ".reader", ItemStreamReader.class);
+            try {
+                cursor.open(checkpoint);
+                assertThat(((Entry) cursor.read()).item).isEqualTo(2);
+                cursor.update(checkpoint);
+                assertThat(checkpoint.getInt("JdbcCursorItemReader.read.count")).isEqualTo(2);
+            } finally {
+                cursor.close();
+            }
+        } finally {
+            StepSynchronizationManager.release();
+        }
     }
 
     private JobParameters parameters(long day) {

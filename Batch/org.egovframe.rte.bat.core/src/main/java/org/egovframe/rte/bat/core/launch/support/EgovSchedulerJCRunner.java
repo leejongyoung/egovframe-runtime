@@ -15,6 +15,7 @@
  */
 package org.egovframe.rte.bat.core.launch.support;
 
+import org.egovframe.rte.bat.item.DefaultItemXmlInitializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -66,6 +67,7 @@ public class EgovSchedulerJCRunner {
 
     public void start() {
         AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
+        new DefaultItemXmlInitializer().initialize(context);
 
         for (Class<?> configClass : configClasses) {
             context.register(configClass);
