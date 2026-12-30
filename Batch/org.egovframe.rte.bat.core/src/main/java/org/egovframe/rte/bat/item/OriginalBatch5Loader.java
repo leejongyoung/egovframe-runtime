@@ -12,8 +12,10 @@ import java.io.IOException;
 import java.net.JarURLConnection;
 import java.net.URL;
 import java.net.URLClassLoader;
-import java.util.Arrays;
+import java.security.CodeSigner;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.jar.Attributes;
 
@@ -21,12 +23,13 @@ import java.util.jar.Attributes;
 final class OriginalBatch5Loader extends URLClassLoader {
     private static final String CONTRACTS = "/META-INF/egovframe/batch5/";
     private final Set<String> packages = new HashSet<>();
+    private final Map<URL, Set<CodeSigner>> verified = new HashMap<>();
 
     OriginalBatch5Loader(ClassLoader parent) {
         super("egovframe-batch5", new URL[0], parent);
     }
 
-    static boolean sealed(JarURLConnection jar) throws IOException {
+    private static boolean sealed(JarURLConnection jar) throws IOException {
         var manifest = jar.getManifest();
         if (manifest == null) {
             return false;
@@ -39,12 +42,19 @@ final class OriginalBatch5Loader extends URLClassLoader {
 
     synchronized Class<?> original(String name, JarURLConnection jar) throws IOException, ClassNotFoundException {
         URL source = jar.getJarFileURL();
-        addURL(source);
+        var signers = Batch5SignerPolicy.requireAllowed(jar.getJarEntry().getCodeSigners());
+        if (!verified.containsKey(source)) {
+            Batch5SignerPolicy.verifyContents(jar.getJarFile(), signers);
+            verified.put(source, signers);
+            addURL(source);
+        } else if (!verified.get(source).equals(signers)) {
+            throw new SecurityException("사용자 JAR의 서명자가 변경됐습니다: " + name);
+        }
         packages.add(packageName(name));
         Class<?> type = loadClass(name);
         var code = type.getProtectionDomain().getCodeSource();
         if (type.getClassLoader() != this || code == null || !source.equals(code.getLocation())
-                || !Arrays.equals(jar.getJarEntry().getCodeSigners(), code.getCodeSigners())
+                || !signers.equals(Batch5SignerPolicy.requireAllowed(code.getCodeSigners()))
                 || type.getPackage().isSealed(source) != sealed(jar)) {
             throw new SecurityException("원본 JAR의 출처·서명자·봉인이 일치하지 않습니다: " + name);
         }
@@ -71,7 +81,15 @@ final class OriginalBatch5Loader extends URLClassLoader {
             }
         }
         if (type == null) {
-            type = packages.contains(packageName(name)) ? findClass(name) : getParent().loadClass(name);
+            if (packages.contains(packageName(name))) {
+                type = findClass(name);
+                var code = type.getProtectionDomain().getCodeSource();
+                if (code == null || !Batch5SignerPolicy.requireAllowed(code.getCodeSigners()).equals(verified.get(code.getLocation()))) {
+                    throw new SecurityException("검증되지 않은 사용자 클래스입니다: " + name);
+                }
+            } else {
+                type = getParent().loadClass(name);
+            }
         }
         if (resolve) {
             resolveClass(type);

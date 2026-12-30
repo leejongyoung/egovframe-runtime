@@ -4,6 +4,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.cert.CertificateExpiredException;
+import java.util.HexFormat;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
@@ -14,6 +17,7 @@ import java.net.URLClassLoader;
 import org.egovframe.rte.bat.item.DefaultItemXmlInitializer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.springframework.batch.infrastructure.item.ItemProcessor;
 import org.springframework.beans.factory.BeanDefinitionStoreException;
 import org.springframework.beans.factory.xml.XmlBeanDefinitionReader;
@@ -23,7 +27,9 @@ import org.springframework.core.io.ByteArrayResource;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+@Isolated
 class Batch5BinaryTest {
+    static final String TRUSTED = "egovframe.batch5.trusted-signers";
     private static final Path BASELINE = Path.of("baseline", "target", "test-classes");
     private static final String PROCESSOR = "org/egovframe/customer/LabelProcessor.class";
     private static final String LABEL = """
@@ -99,8 +105,12 @@ class Batch5BinaryTest {
                 }
             }
         }
+        rejectBeforeOutput(dir, damaged, SecurityException.class, "digest");
+    }
+
+    private void rejectBeforeOutput(Path dir, Path source, Class<? extends Throwable> cause, String reason) throws IOException {
         Path file = Files.writeString(dir.resolve("protected.txt"), "완료된 출력");
-        try (var loader = processorLoader(damaged); var context = new GenericApplicationContext()) {
+        try (var loader = processorLoader(source); var context = new GenericApplicationContext()) {
             context.setClassLoader(loader);
             context.getBeanFactory().registerSingleton("target", file.toFile());
             String xml = """
@@ -109,7 +119,7 @@ class Batch5BinaryTest {
                     </bean>
                     """ + LABEL;
             assertThatThrownBy(() -> load(context, xml)).isInstanceOf(BeanDefinitionStoreException.class)
-                    .hasRootCauseInstanceOf(SecurityException.class);
+                    .hasRootCauseInstanceOf(cause).hasStackTraceContaining(reason);
             assertThat(Files.readString(file)).isEqualTo("완료된 출력");
         }
     }
@@ -122,9 +132,68 @@ class Batch5BinaryTest {
         };
     }
 
+    static String fingerprint(String alias) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(Files.readAllBytes(BASELINE.resolveSibling(alias + ".cer"))));
+    }
+
+    @Test
+    void rejectMissingOrMalformedPolicyEvenWithValidSignature(@TempDir Path dir) throws Exception {
+        String trusted = System.clearProperty(TRUSTED);
+        try {
+            Path jar = BASELINE.resolveSibling("customer.jar");
+            rejectBeforeOutput(dir, jar, SecurityException.class, TRUSTED);
+            for (String bad : new String[] {" ", "*", trusted + ",", trusted + ",not-a-certificate"}) {
+                System.setProperty(TRUSTED, bad);
+                rejectBeforeOutput(dir, jar, SecurityException.class, TRUSTED);
+            }
+        } finally {
+            System.setProperty(TRUSTED, trusted);
+        }
+    }
+
+    @Test
+    void rejectUnknownSignerAndPartiallySignedArchive(@TempDir Path dir) throws Exception {
+        for (String name : new String[] {"other.jar", "both.jar"}) {
+            rejectBeforeOutput(dir, BASELINE.resolveSibling(name), SecurityException.class, "허용되지 않은");
+        }
+        rejectBeforeOutput(dir, BASELINE.resolveSibling("partial.jar"), SecurityException.class, "서명자가 다른 항목");
+    }
+
+    @Test
+    void rejectExpiredAndWrongPurposeEvenWhenPinned(@TempDir Path dir) throws Exception {
+        String trusted = System.setProperty(TRUSTED, fingerprint("expired") + "," + fingerprint("server"));
+        try {
+            rejectBeforeOutput(dir, BASELINE.resolveSibling("expired.jar"), CertificateExpiredException.class,
+                    "서명 인증서 검증 실패");
+            rejectBeforeOutput(dir, BASELINE.resolveSibling("server.jar"), SecurityException.class, "코드 서명용");
+        } finally {
+            System.setProperty(TRUSTED, trusted);
+        }
+    }
+
     @Test
     @SuppressWarnings("unchecked")
-    void runSealedCustomerPackageWithoutEditingOriginal(@TempDir Path dir) throws Exception {
+    void allowRotationOnlyWhenEverySignerIsApproved() throws Exception {
+        String trusted = System.getProperty(TRUSTED);
+        try (var loader = processorLoader(BASELINE.resolveSibling("both.jar"));
+                var context = new GenericApplicationContext()) {
+            System.setProperty(TRUSTED, trusted + ", " + fingerprint("other").toUpperCase(java.util.Locale.ROOT));
+            context.setClassLoader(loader);
+            load(context, LABEL);
+            ItemProcessor<String, String> processor = context.getBean("labels", ItemProcessor.class);
+            assertThat(processor.process(" 부산 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:부산");
+            System.setProperty(TRUSTED, trusted);
+            assertThatThrownBy(() -> processor.process(" 인천 ")).isInstanceOf(SecurityException.class)
+                    .hasMessageContaining("허용되지 않은");
+        } finally {
+            System.setProperty(TRUSTED, trusted);
+        }
+    }
+
+    @Test
+    void rejectUnsignedEvenWhenSealedAndLooseClasses(@TempDir Path dir) throws Exception {
+        rejectBeforeOutput(dir, BASELINE, SecurityException.class, "서명된 Batch 5 사용자 JAR만");
         var manifest = new Manifest();
         manifest.getMainAttributes().putValue("Manifest-Version", "1.0");
         manifest.getMainAttributes().putValue("Sealed", "true");
@@ -134,12 +203,7 @@ class Batch5BinaryTest {
             Files.copy(BASELINE.resolve(PROCESSOR), output);
         }
         byte[] original = Files.readAllBytes(jar);
-        try (var loader = processorLoader(jar); var context = new GenericApplicationContext()) {
-            context.setClassLoader(loader);
-            load(context, LABEL);
-            ItemProcessor<String, String> processor = context.getBean("labels", ItemProcessor.class);
-            assertThat(processor.process(" 부산 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:부산");
-        }
+        rejectBeforeOutput(dir, jar, SecurityException.class, "서명된 Batch 5 사용자 JAR만");
         assertThat(Files.readAllBytes(jar)).isEqualTo(original);
     }
 }

@@ -25,16 +25,34 @@ jar --create --file "$customer" --manifest "$keys/manifest" \
     -C baseline/target/test-classes org/egovframe/transition/ReceiptWriter.class \
     -C baseline/target/test-classes org/egovframe/customer
 export BATCH_TEST_PIN=$(openssl rand -hex 18)
-keytool -genkeypair -alias fixture -keyalg EC -groupname secp256r1 -validity 2 \
-    -dname "CN=Batch migration fixture" -keystore "$keys/test.p12" -storepass:env BATCH_TEST_PIN
-jarsigner -keystore "$keys/test.p12" -storepass:env BATCH_TEST_PIN "$customer" fixture
-jarsigner -verify -strict -keystore "$keys/test.p12" -storepass:env BATCH_TEST_PIN "$customer" fixture
+store=(-keystore "$keys/test.p12" -storepass:env BATCH_TEST_PIN)
+# 같은 이름의 다른 인증서도 구별해야 합니다. 허용 지문은 JAR이 아니라 시험 발급처에서 가져옵니다.
+for alias in fixture other expired server; do
+    cert=(-ext EKU=codeSigning)
+    case "$alias" in
+        expired) cert+=(-startdate -10d) ;;
+        server) cert=(-ext EKU=serverAuth) ;;
+    esac
+    keytool -genkeypair -alias "$alias" -keyalg EC -groupname secp256r1 -validity 2 \
+        -dname "CN=Batch migration fixture" -ext KU=digitalSignature "${cert[@]}" "${store[@]}"
+    keytool -exportcert -alias "$alias" "${store[@]}" -file "baseline/target/$alias.cer"
+done
+trusted=$(shasum -a 256 baseline/target/fixture.cer | cut -d ' ' -f 1)
+for alias in other expired server; do
+    jarsigner "${store[@]}" -signedjar "baseline/target/$alias.jar" "$customer" "$alias"
+done
+jarsigner "${store[@]}" "$customer" fixture
+jarsigner -verify -strict "${store[@]}" "$customer" fixture
+jarsigner "${store[@]}" -signedjar baseline/target/both.jar "$customer" other
+cp "$customer" baseline/target/partial.jar
+jar --update --file baseline/target/partial.jar -C baseline/target/test-classes org/egovframe/transition/Batch5Test.class
 unset BATCH_TEST_PIN
 rm "$keys/test.p12"
 chmod a-w "$customer"
 shasum -a 256 "$customer" > "$keys/original.sha"
 mvn -B -ntp -f baseline/pom.xml surefire:test
 mvn -B -ntp -V -fae -f ../pom.xml -Dboot.version="$1" \
+    -Degovframe.batch5.trusted-signers="$trusted" \
     -Dspring.framework.version="$framework" -Dspring.batch.version="$batch" \
     -Dspring.integration.version="$integration" -Dspring.security.version="$integration" \
     -Dmicrometer.version="$micrometer" -Dmicrometer.egov.version="$micrometer" \

@@ -85,6 +85,8 @@ final class Batch5Callbacks {
     }
 
     Object proxy(Object target, Class<?>... interfaces) {
+        var policy = target.getClass().getClassLoader() instanceof OriginalBatch5Loader
+                ? new Batch5SignerPolicy(target.getClass()) : null;
         return Proxy.newProxyInstance(interfaces[0].getClassLoader(), interfaces, (proxy, method, args) -> {
             if (method.getDeclaringClass() == Object.class) {
                 return switch (method.getName()) {
@@ -92,6 +94,10 @@ final class Batch5Callbacks {
                     case "hashCode" -> System.identityHashCode(proxy);
                     default -> target.toString();
                 };
+            }
+            // 거부된 실행도 이미 열려 있던 스트림의 정리는 허용합니다.
+            if (policy != null && !method.getName().equals("close")) {
+                policy.check();
             }
             Method call = calls.get(method);
             try {

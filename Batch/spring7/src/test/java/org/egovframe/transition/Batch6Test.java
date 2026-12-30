@@ -12,6 +12,7 @@ import org.egovframe.rte.bat.core.operation.EgovJobExecutionPolicyLauncher;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecution;
@@ -44,6 +45,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
+@Isolated
 class Batch6Test {
     @Autowired JobRepository repository;
     @Autowired PlatformTransactionManager transactions;
@@ -155,9 +157,30 @@ class Batch6Test {
         var failed = repository.getLastJobExecution("receipts", params);
         assertThat(failed.getStatus()).isEqualTo(BatchStatus.FAILED);
         assertThat(Files.readAllLines(output)).containsExactly("1:서울", "2:부산");
-        Files.writeString(output, "미커밋", StandardOpenOption.APPEND);
         ItemStreamReader<String> reader = application.getBean("cityReader", ItemStreamReader.class);
         ItemStreamWriter<String> writer = application.getBean("receipts", ItemStreamWriter.class);
+        var previous = repository.getLastStepExecution(failed.getJobInstance(), "export");
+        var checkpoint = previous.getExecutionContext();
+        Files.writeString(output, "미커밋", StandardOpenOption.APPEND);
+        String before = Files.readString(output);
+        StepSynchronizationManager.register(previous);
+        String trusted = System.getProperty(Batch5BinaryTest.TRUSTED);
+        try {
+            // 스텝 프록시를 정상적으로 만든 뒤 허용 목록이 바뀐 실행기를 재현합니다.
+            reader.toString();
+            writer.toString();
+            System.setProperty(Batch5BinaryTest.TRUSTED, Batch5BinaryTest.fingerprint("other"));
+            assertThatThrownBy(() -> ((StepExecutionListener) reader).beforeStep(previous))
+                    .isInstanceOf(SecurityException.class).hasMessageContaining("허용되지 않은");
+            assertThatThrownBy(() -> writer.open(checkpoint))
+                    .isInstanceOf(SecurityException.class).hasMessageContaining("허용되지 않은");
+            assertThat(Files.readString(output)).isEqualTo(before);
+            assertThat(checkpoint.getInt("receipts.sequence")).isEqualTo(2);
+            assertThat(repository.getLastJobExecution("receipts", params).getId()).isEqualTo(failed.getId());
+        } finally {
+            System.setProperty(Batch5BinaryTest.TRUSTED, trusted);
+            StepSynchronizationManager.release();
+        }
         var step = new StepBuilder("export", repository).<String, String>chunk(2)
                 .transactionManager(transactions).reader(reader).listener((StepExecutionListener) reader).writer(writer).build();
         var job = new JobBuilder("receipts", repository).start(step).build();
