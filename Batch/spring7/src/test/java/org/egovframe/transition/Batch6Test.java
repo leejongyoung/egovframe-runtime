@@ -151,7 +151,7 @@ class Batch6Test {
 
     @Test
     @SuppressWarnings("unchecked")
-    void resumeBatch5CustomWriterAndNamedDelegates(@Autowired ApplicationContext application, @TempDir Path dir) throws Exception {
+    void resumeBatch5CustomWriterAndNamedDelegates(@Autowired ApplicationContext application) throws Exception {
         Path output = Path.of("baseline", "target", "receipts.txt").toAbsolutePath();
         var params = new JobParametersBuilder().addString("output", output.toString()).toJobParameters();
         var failed = repository.getLastJobExecution("receipts", params);
@@ -184,26 +184,29 @@ class Batch6Test {
         var step = new StepBuilder("export", repository).<String, String>chunk(2)
                 .transactionManager(transactions).reader(reader).listener((StepExecutionListener) reader).writer(writer).build();
         var job = new JobBuilder("receipts", repository).start(step).build();
-        // 정상 시작했던 컨텍스트에서 재시작 직전에 같은 경로의 CRL이 갱신됩니다.
-        for (String name : List.of("", "partner", "bridge", "root")) {
-            String property = Batch5BinaryTest.CRL + (name.isEmpty() ? "" : "." + name);
-            Path live = Files.copy(Path.of(System.getProperty(property)), dir.resolve("live.crl"));
-            String current = System.setProperty(property, live.toString());
+        // 운영자가 주소를 지정하지 않아도 인증서에 서명된 각 배포 지점의 변경을 반영합니다.
+        for (String name : List.of("issuer", "foreign", "bridge", "root")) {
+            Path live = Path.of("baseline", "target", "live", name + ".crl");
+            String current = name.equals("issuer") ? "current" : name;
             try {
-                String revoked = name.isEmpty() ? "revoked" : name + "-revoked";
+                String revoked = switch (name) {
+                    case "issuer" -> "revoked";
+                    case "foreign" -> "partner-revoked";
+                    default -> name + "-revoked";
+                };
                 String reason = name.equals("bridge") || name.equals("root") ? "폐기된 중간 인증기관" : "폐기된 인증서";
                 Files.copy(Batch5BinaryTest.list(revoked), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 assertThatThrownBy(() -> policy.run(job, params)).isInstanceOf(SecurityException.class)
                         .hasMessageContaining(reason);
                 Files.delete(live);
                 assertThatThrownBy(() -> policy.run(job, params)).isInstanceOf(SecurityException.class)
-                        .hasMessageContaining(Batch5BinaryTest.CRL);
+                        .hasStackTraceContaining("HTTP 503");
                 assertThat(Files.readString(output)).isEqualTo(before);
                 assertThat(repository.getLastJobExecution("receipts", params).getId()).isEqualTo(failed.getId());
                 assertThat(repository.getLastStepExecution(failed.getJobInstance(), "export").getExecutionContext()
                         .getInt("receipts.sequence")).isEqualTo(2);
             } finally {
-                System.setProperty(property, current);
+                Files.copy(Batch5BinaryTest.list(current), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }
         }
         var resumed = policy.run(job, params);

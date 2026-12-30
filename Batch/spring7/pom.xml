@@ -30,6 +30,12 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
+                    <systemPropertyVariables>
+                        <https.proxyHost>127.0.0.1</https.proxyHost>
+                        <https.proxyPort>${env.EGOV_TEST_CRL_PORT}</https.proxyPort>
+                        <javax.net.ssl.trustStore>${env.EGOV_TEST_CRL_TRUST}</javax.net.ssl.trustStore>
+                        <javax.net.ssl.trustStoreType>JKS</javax.net.ssl.trustStoreType>
+                    </systemPropertyVariables>
                     <additionalClasspathElements>
                         <additionalClasspathElement>${project.basedir}/baseline/target/customer.jar</additionalClasspathElement>
                     </additionalClasspathElements>

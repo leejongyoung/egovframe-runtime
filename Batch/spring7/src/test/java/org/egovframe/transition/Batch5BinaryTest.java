@@ -15,6 +15,8 @@ import java.net.URL;
 import java.net.URLClassLoader;
 
 import org.egovframe.rte.bat.item.DefaultItemXmlInitializer;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -146,6 +148,81 @@ class Batch5BinaryTest {
         return BASELINE.resolveSibling(name + ".crl").toAbsolutePath();
     }
 
+    // 명시적 로컬 설정은 기존 인수 사례에서만 사용합니다. Boot 재시작은 인증서 주소만 사용합니다.
+    @BeforeAll
+    static void localLists() {
+        System.setProperty(CRL, list("current").toString());
+        System.setProperty(PARTNER_CRL, list("foreign").toString());
+        System.setProperty(CRL + ".bridge", list("bridge").toString());
+        System.setProperty(CRL + ".root", list("root").toString());
+    }
+
+    @AfterAll
+    static void clearLocalLists() {
+        for (String key : new String[] {CRL, PARTNER_CRL, CRL + ".bridge", CRL + ".root"}) {
+            System.clearProperty(key);
+        }
+    }
+
+    @Test
+    void rejectAbsentOrUnsafeEmbeddedLocations(@TempDir Path dir) throws Exception {
+        String trusted = System.getProperty(TRUSTED);
+        String explicit = System.clearProperty(CRL);
+        try {
+            for (String alias : new String[] {"missing", "unsafe"}) {
+                System.setProperty(TRUSTED, fingerprint(alias));
+                rejectBeforeOutput(dir, BASELINE.resolveSibling(alias + ".jar"), SecurityException.class, "HTTPS CRL 배포 지점");
+            }
+        } finally {
+            System.setProperty(CRL, explicit);
+            System.setProperty(TRUSTED, trusted);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void useDistinctDistributionPointsForTheSameIssuer(@TempDir Path dir) throws Exception {
+        Path live = BASELINE.resolveSibling("live").resolve("other.crl");
+        Path jar = BASELINE.resolveSibling("both.jar");
+        String trusted = System.getProperty(TRUSTED);
+        String explicit = System.clearProperty(CRL);
+        try (var loader = processorLoader(jar); var context = new GenericApplicationContext()) {
+            System.setProperty(TRUSTED, trusted + "," + fingerprint("other"));
+            context.setClassLoader(loader);
+            load(context, LABEL);
+            ItemProcessor<String, String> processor = context.getBean("labels", ItemProcessor.class);
+            assertThat(processor.process(" 부산 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:부산");
+            Files.copy(list("other"), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            assertThatThrownBy(() -> processor.process(" 서울 ")).isInstanceOf(SecurityException.class)
+                    .hasMessageContaining("폐기된 인증서");
+            rejectBeforeOutput(dir, jar, SecurityException.class, "폐기된 인증서");
+        } finally {
+            System.setProperty(TRUSTED, trusted);
+            System.setProperty(CRL, explicit);
+            Files.copy(list("current"), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void explicitSourceTakesPrecedenceAndNeverFallsBack(@TempDir Path dir) throws Exception {
+        Path live = BASELINE.resolveSibling("live").resolve("issuer.crl");
+        String explicit = System.getProperty(CRL);
+        try (var context = new GenericApplicationContext()) {
+            Files.delete(live);
+            load(context, LABEL);
+            ItemProcessor<String, String> processor = context.getBean("labels", ItemProcessor.class);
+            assertThat(processor.process(" 서울 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:서울");
+            Files.copy(list("current"), live);
+            System.setProperty(CRL, dir.resolve("missing.crl").toString());
+            assertThatThrownBy(() -> processor.process(" 대구 ")).isInstanceOf(SecurityException.class)
+                    .hasMessageContaining(CRL);
+        } finally {
+            System.setProperty(CRL, explicit);
+            Files.copy(list("current"), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
     @Test
     void rejectMissingChainOrReissuedIntermediateBeforeOutput(@TempDir Path dir) throws Exception {
         Path jar = BASELINE.resolveSibling("customer.jar");
@@ -157,6 +234,7 @@ class Batch5BinaryTest {
             try {
                 rejectBeforeOutput(dir, jar, SecurityException.class, "직접 발급기관을 확인할 수 없습니다");
                 System.setProperty(ca, issuer);
+                System.setProperty(crl, " ");
                 rejectBeforeOutput(dir, jar, SecurityException.class, crl);
             } finally {
                 System.setProperty(ca, issuer);
@@ -217,6 +295,7 @@ class Batch5BinaryTest {
             System.clearProperty(PARTNER_CRL);
             rejectBeforeOutput(dir, jar, SecurityException.class, "직접 발급기관을 확인할 수 없습니다");
             System.setProperty(PARTNER_ISSUER, partner);
+            System.setProperty(PARTNER_CRL, "");
             rejectBeforeOutput(dir, jar, SecurityException.class, PARTNER_CRL);
             System.setProperty(PARTNER_CRL, System.getProperty(CRL));
             rejectBeforeOutput(dir, jar, java.security.SignatureException.class, "폐기 여부를 확인할 수 없습니다");
@@ -293,7 +372,7 @@ class Batch5BinaryTest {
     @Test
     void rejectRevokedAndUnverifiableListsBeforeOpeningOutput(@TempDir Path dir) throws Exception {
         Path jar = BASELINE.resolveSibling("customer.jar");
-        String current = System.clearProperty(CRL);
+        String current = System.setProperty(CRL, "");
         String issuer = System.getProperty(ISSUER);
         try {
             rejectBeforeOutput(dir, jar, SecurityException.class, CRL);

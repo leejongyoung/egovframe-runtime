@@ -1,0 +1,122 @@
+/*
+ * Copyright 2009-2026 MOIS(Ministry of the Interior and Safety).
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software distributed under
+ * the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND.
+ */
+package org.egovframe.rte.bat.item;
+
+import org.apache.hc.client5.http.SystemDefaultDnsResolver;
+import org.apache.hc.client5.http.classic.methods.HttpGet;
+import org.apache.hc.client5.http.config.ConnectionConfig;
+import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.client5.http.impl.routing.SystemDefaultRoutePlanner;
+import org.apache.hc.core5.util.Timeout;
+import org.bouncycastle.asn1.ASN1IA5String;
+import org.bouncycastle.asn1.ASN1OctetString;
+import org.bouncycastle.asn1.x509.CRLDistPoint;
+import org.bouncycastle.asn1.x509.DistributionPointName;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.GeneralName;
+import org.bouncycastle.asn1.x509.GeneralNames;
+
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ProxySelector;
+import java.net.URI;
+import java.net.UnknownHostException;
+import java.security.cert.X509Certificate;
+import java.util.Locale;
+
+/** 서명과 발급 경로를 확인한 인증서에서 직접 발급기관의 전체 CRL 주소만 선택합니다. */
+final class Batch5DistributionPoint {
+    private Batch5DistributionPoint() {
+    }
+
+    static URI location(X509Certificate certificate) {
+        byte[] extension = certificate.getExtensionValue(Extension.cRLDistributionPoints.getId());
+        if (extension != null) {
+            var points = CRLDistPoint.getInstance(ASN1OctetString.getInstance(extension).getOctets());
+            for (var point : points.getDistributionPoints()) {
+                var name = point.getDistributionPoint();
+                if (point.getCRLIssuer() != null || point.getReasons() != null || name == null
+                        || name.getType() != DistributionPointName.FULL_NAME) {
+                    continue;
+                }
+                for (var entry : GeneralNames.getInstance(name.getName()).getNames()) {
+                    if (entry.getTagNo() == GeneralName.uniformResourceIdentifier) {
+                        URI uri = URI.create(ASN1IA5String.getInstance(entry.getName()).getString());
+                        if (eligible(uri)) {
+                            return uri;
+                        }
+                    }
+                }
+            }
+        }
+        throw new SecurityException("인증서에 사용할 수 있는 HTTPS CRL 배포 지점이 없습니다. egovframe.batch5.crl-source 설정이 필요합니다.");
+    }
+
+    private static boolean eligible(URI uri) {
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getRawUserInfo() != null
+                || uri.getRawFragment() != null || (uri.getPort() != -1 && uri.getPort() != 443)) {
+            return false;
+        }
+        String host = uri.getHost().toLowerCase(Locale.ROOT);
+        int dot = host.lastIndexOf('.');
+        return dot > 0 && dot + 1 < host.length() && Character.isLetter(host.charAt(dot + 1))
+                && !host.endsWith(".localhost") && !host.endsWith(".local") && !host.endsWith(".internal");
+    }
+
+    // 접속에 실제로 쓰는 DNS 응답을 검사합니다. 프록시 경유 시 목적지 해석·접근 제어는 운영 프록시의 책임입니다.
+    private static final class PublicResolver extends SystemDefaultDnsResolver {
+        private final String destination;
+
+        PublicResolver(String destination) {
+            this.destination = destination;
+        }
+
+        @Override
+        public InetAddress[] resolve(String host) throws UnknownHostException {
+            InetAddress[] addresses = super.resolve(host);
+            if (host.equalsIgnoreCase(destination)) {
+                for (var address : addresses) {
+                    byte[] bytes = address.getAddress();
+                    int first = bytes[0] & 255;
+                    if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
+                            || address.isSiteLocalAddress() || address.isMulticastAddress()
+                            || (bytes.length == 16 && (first & 0xe0) != 0x20)
+                            || (bytes.length == 4 && (first == 0 || first >= 224
+                            || (first == 100 && (bytes[1] & 0xc0) == 0x40)))) {
+                        throw new UnknownHostException("CRL 자동 조회에 사용할 수 없는 네트워크 주소입니다.");
+                    }
+                }
+            }
+            return addresses;
+        }
+    }
+
+    static byte[] download(URI uri) throws IOException {
+        var connection = ConnectionConfig.custom().setConnectTimeout(Timeout.ofSeconds(3))
+                .setSocketTimeout(Timeout.ofSeconds(5)).build();
+        var manager = PoolingHttpClientConnectionManagerBuilder.create().setDefaultConnectionConfig(connection)
+                .setDnsResolver(new PublicResolver(uri.getHost())).build();
+        var request = RequestConfig.custom().setAuthenticationEnabled(false).setResponseTimeout(Timeout.ofSeconds(5)).build();
+        try (var client = HttpClients.custom().setConnectionManager(manager).setDefaultRequestConfig(request)
+                .setRoutePlanner(new SystemDefaultRoutePlanner(ProxySelector.getDefault()))
+                .disableRedirectHandling().disableAutomaticRetries().disableContentCompression()
+                .disableCookieManagement().disableAuthCaching().build()) {
+            var get = new HttpGet(uri);
+            get.setHeader("Cache-Control", "no-cache");
+            return client.execute(get, response -> {
+                if (response.getCode() != 200 || response.getEntity() == null) {
+                    throw new IOException("CRL 조회 실패: HTTP " + response.getCode());
+                }
+                return Batch5Revocation.read(response.getEntity().getContent());
+            });
+        }
+    }
+}

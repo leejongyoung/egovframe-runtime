@@ -96,15 +96,15 @@ public final class Batch5Revocation {
             }
         }
         if (suffixes.isEmpty()) {
-            throw new SecurityException(ISSUER + " 및 " + SOURCE + " 설정이 필요합니다.");
+            throw new SecurityException(ISSUER + " 설정이 필요합니다.");
         }
         var result = new ArrayList<Authority>(suffixes.size());
         for (String suffix : suffixes) {
             if (!suffix.isEmpty() && !NAMED.matcher(suffix).matches()) {
                 throw new SecurityException("발급기관 설정 이름이 올바르지 않습니다.");
             }
-            String source = properties.getProperty(SOURCE + suffix, "");
-            if (source.isBlank()) {
+            String source = properties.getProperty(SOURCE + suffix);
+            if (source != null && source.isBlank()) {
                 throw new SecurityException(SOURCE + suffix + " 설정이 필요합니다.");
             }
             Path path = localPath(ISSUER + suffix, properties.getProperty(ISSUER + suffix, ""));
@@ -171,6 +171,9 @@ public final class Batch5Revocation {
         }
     }
 
+    // 같은 CA라도 인증서별로 배포 지점이 다를 수 있어 주소까지 같을 때만 목록을 공유합니다.
+    private record ListKey(Authority authority, URI distributionPoint) { }
+
     static long verify(Set<CodeSigner> signers) {
         try {
             var factory = CertificateFactory.getInstance("X.509");
@@ -179,8 +182,7 @@ public final class Batch5Revocation {
             for (var signer : signers) {
                 chains.add(chain(signer, authorities));
             }
-            // 공동 서명자의 경로가 겹쳐도 한 번의 검증에서 같은 CA의 목록은 한 번만 가져옵니다.
-            var lists = new HashMap<Authority, X509CRL>();
+            var lists = new HashMap<ListKey, X509CRL>();
             long expiresAt = Long.MAX_VALUE;
             for (var chain : chains) {
                 expiresAt = Math.min(expiresAt, verifyChain(factory, chain, lists));
@@ -194,10 +196,11 @@ public final class Batch5Revocation {
         }
     }
 
-    private static X509CRL loadList(CertificateFactory factory, Authority authority)
+    private static X509CRL loadList(CertificateFactory factory, ListKey key)
             throws IOException, GeneralSecurityException {
-        var issuer = authority.issuer();
-        byte[] encoded = download(authority.source());
+        var issuer = key.authority().issuer();
+        byte[] encoded = key.distributionPoint() == null ? download(key.authority().source())
+                : Batch5DistributionPoint.download(key.distributionPoint());
         var crl = (X509CRL) factory.generateCRL(new ByteArrayInputStream(encoded));
         // 델타·분할·간접 CRL은 단독으로 '미폐기'를 입증할 수 없습니다.
         if (!Arrays.equals(encoded, crl.getEncoded()) || !issuer.getSubjectX500Principal().equals(crl.getIssuerX500Principal())
@@ -213,18 +216,20 @@ public final class Batch5Revocation {
         return crl;
     }
 
-    private static long verifyChain(CertificateFactory factory, Chain chain, Map<Authority, X509CRL> lists)
+    private static long verifyChain(CertificateFactory factory, Chain chain, Map<ListKey, X509CRL> lists)
             throws IOException, GeneralSecurityException {
         var pathLists = new ArrayList<X509CRL>(chain.path().size());
         long expiresAt = Long.MAX_VALUE;
         for (int i = 0; i < chain.path().size(); i++) {
             var authority = chain.issuers().get(i);
-            var crl = lists.get(authority);
+            var certificate = chain.path().get(i);
+            var key = new ListKey(authority, authority.source() == null ? Batch5DistributionPoint.location(certificate) : null);
+            var crl = lists.get(key);
             if (crl == null) {
-                crl = loadList(factory, authority);
-                lists.put(authority, crl);
+                crl = loadList(factory, key);
+                lists.put(key, crl);
             }
-            if (crl.isRevoked(chain.path().get(i))) {
+            if (crl.isRevoked(certificate)) {
                 throw new SecurityException(i == 0 ? "폐기된 인증서로 서명된 Batch 5 사용자 JAR입니다."
                         : "폐기된 중간 인증기관이 포함된 Batch 5 사용자 JAR입니다.");
             }
@@ -258,7 +263,7 @@ public final class Batch5Revocation {
                 return read(input);
             }
         }
-        // 인증서 안의 URL이나 리디렉션을 따르지 않고 운영자가 지정한 주소만 사용합니다.
+        // 명시한 주소가 있으면 실패하더라도 인증서의 다른 경로로 전환하지 않습니다.
         var connection = (HttpsURLConnection) URI.create(source).toURL().openConnection();
         connection.setConnectTimeout(3000);
         connection.setReadTimeout(5000);
@@ -276,7 +281,7 @@ public final class Batch5Revocation {
         }
     }
 
-    private static byte[] read(InputStream input) throws IOException {
+    static byte[] read(InputStream input) throws IOException {
         byte[] bytes = input.readNBytes(MAX_BYTES + 1);
         if (bytes.length > MAX_BYTES) {
             throw new IOException("CRL 크기가 16 MiB를 초과했습니다.");
