@@ -75,7 +75,7 @@ public class EgovDatabaseAuthorizationManager implements AuthorizationManager<Re
     }
 
     @Override
-    public AuthorizationResult authorize(Supplier<Authentication> authentication, RequestAuthorizationContext context) {
+    public AuthorizationResult authorize(Supplier<? extends Authentication> authentication, RequestAuthorizationContext context) {
         Collection<ConfigAttribute> attributes = metadataSource.getAttributes(context.getRequest());
         if (attributes == null || attributes.isEmpty()) {
             return new AuthorizationDecision(isPermitAll(context.getRequest()) || trustResolver.isAuthenticated(authentication.get()));
@@ -90,17 +90,6 @@ public class EgovDatabaseAuthorizationManager implements AuthorizationManager<Re
             }
         }
         return false;
-    }
-
-    /**
-     * Spring Security 6.5 의 추상 메서드라 유지하며 authorize 와 같은 판정을 반환한다.
-     *
-     * @deprecated {@link #authorize(Supplier, RequestAuthorizationContext)} 를 사용
-     */
-    @Deprecated
-    @Override
-    public AuthorizationDecision check(Supplier<Authentication> authentication, RequestAuthorizationContext context) {
-        return (AuthorizationDecision) authorize(authentication, context);
     }
 
     private boolean isGranted(Authentication auth, Collection<ConfigAttribute> attributes) {

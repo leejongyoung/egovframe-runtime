@@ -14,19 +14,15 @@ import org.springframework.core.io.ResourceLoader;
 import org.springframework.core.io.support.PropertiesLoaderUtils;
 import org.springframework.security.access.method.DelegatingMethodSecurityMetadataSource;
 import org.springframework.security.config.BeanIds;
-import org.springframework.security.web.FilterChainProxy;
-import org.springframework.security.web.SecurityFilterChain;
 
 import java.util.Collections;
-import java.util.List;
 import java.util.Properties;
 
 /**
  * globals.properties 의 Globals.SecurityConfigPath 설정 파일로 EgovSecurityConfig 빈 생성
  * (egovSecurityConfig 대신 사용되도록 @Primary).
  * <p>
- * 테스트에서 BeanIds.AUTHENTICATION_MANAGER, FilterChainProxy, delegatingMethodSecurityMetadataSource
- * 이름으로 조회할 수 있도록 테스트 전용 빈/별칭만 등록한다. (실제 서비스 설정에는 영향 없음)
+ * 인증 관리자 별칭과 메서드 권한 조회용 빈만 등록하고 필터 체인은 실제 보안 설정을 사용합니다.
  * </p>
  *
  * @author 유지보수
@@ -74,14 +70,6 @@ public class EgovSecurityTestConfig {
             public void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory) throws BeansException {
             }
         };
-    }
-
-    /**
-     * 테스트에서 BeanIds.SPRING_SECURITY_FILTER_CHAIN / BeanIds.FILTER_CHAIN_PROXY 이름으로 조회할 수 있도록 등록.
-     */
-    @Bean(name = { BeanIds.SPRING_SECURITY_FILTER_CHAIN, BeanIds.FILTER_CHAIN_PROXY })
-    public FilterChainProxy springSecurityFilterChain(SecurityFilterChain securityFilterChain) {
-        return new FilterChainProxy(List.of(securityFilterChain));
     }
 
     /**

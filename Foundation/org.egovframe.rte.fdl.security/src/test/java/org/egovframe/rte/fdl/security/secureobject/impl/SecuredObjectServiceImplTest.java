@@ -7,12 +7,18 @@ import org.egovframe.rte.fdl.security.config.EgovSecurityTestDatasource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.access.ConfigAttribute;
+import org.springframework.security.access.SecurityConfig;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
 import javax.sql.DataSource;
+import java.util.List;
+import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @ExtendWith(SpringExtension.class)
 // EgovSecurityServiceTest 와 동일 컨텍스트 조합 : 컨텍스트 캐시 공유
@@ -25,21 +31,43 @@ public class SecuredObjectServiceImplTest {
 
     @Test
     public void testGetRolesAndUrlWithDefaultRequestMatcherType() {
-        // requestMatcherType 미지정 EgovSecurityConfig (SecuredObjectServiceImpl 필드 기본값 "ant" 사용)
-        EgovSecurityConfig config = new EgovSecurityConfig();
+        var rules = rulesFor(null, "^/sample/[0-9]+[?]view=detail$");
+        assertEquals(List.of(new SecurityConfig("ROLE_USER")), rolesFor(rules, "/sample/42"));
+        assertEquals(List.of(), rolesFor(rules, "/SAMPLE/42"));
+        assertEquals(List.of(), rolesFor(rules, "/sample/edit"));
+    }
 
+    @Test
+    public void caseInsensitiveRegexIncludesQueryString() {
+        var rules = rulesFor("ciRegex", "^/sample/[0-9]+[?]view=detail$");
+        assertEquals(List.of(new SecurityConfig("ROLE_USER")), rolesFor(rules, "/SAMPLE/42"));
+    }
+
+    @Test
+    public void pathPatternMatchesWithinContextPath() {
+        var rules = rulesFor("ant", "/sample/**");
+        assertEquals(List.of(new SecurityConfig("ROLE_USER")), rolesFor(rules, "/sample/42/detail"));
+        assertEquals(List.of(), rolesFor(rules, "/samples/42"));
+    }
+
+    private Map<RequestMatcher, List<ConfigAttribute>> rulesFor(String matcherType, String pattern) {
+        EgovSecurityConfig config = new EgovSecurityConfig();
+        config.setRequestMatcherType(matcherType);
         SecuredObjectDAO dao = new SecuredObjectDAO(config);
         dao.setDataSource(dataSource);
-        dao.setSqlRolesAndUrl(
-                "SELECT r.ROLE_PTTRN AS url, a.AUTHOR_CODE AS authority "
-                        + "FROM ROLES r INNER JOIN AUTHROLES a ON r.ROLE_CODE = a.ROLE_CODE ORDER BY r.ROLE_SORT");
-
+        dao.setSqlRolesAndUrl("SELECT '" + pattern + "' AS url, AUTHOR_CODE AS authority FROM AUTHROLES WHERE ROLE_CODE = 'role-detail'");
         SecuredObjectServiceImpl service = new SecuredObjectServiceImpl(config);
         service.setSecuredObjectDAO(dao);
+        return service.getRolesAndUrl();
+    }
 
-        // SecuredObjectDAO 는 "regex"/"ciRegex" 만 RequestMatcher, 그 외("ant" 포함)는 String 키
-        // : getRolesAndUrl() 의 (RequestMatcher) 무조건 캐스팅 시 ClassCastException
-        assertDoesNotThrow(service::getRolesAndUrl);
+    private List<ConfigAttribute> rolesFor(Map<RequestMatcher, List<ConfigAttribute>> rules, String path) {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/portal" + path);
+        request.setContextPath("/portal");
+        request.setServletPath(path);
+        request.setQueryString("view=detail");
+        return rules.entrySet().stream().filter(entry -> entry.getKey().matches(request))
+                .findFirst().map(Map.Entry::getValue).orElseGet(List::of);
     }
 
 }

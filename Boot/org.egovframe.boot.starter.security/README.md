@@ -21,10 +21,10 @@ JDBC 기반 사용자 인증, DB 기반 URL 권한 관리(실행 중 재적재),
 ## 🔧 요구사항
 
 - Java 17 이상
-- Spring Boot 3.5.16 이상 (`egovframe-boot-starter-parent` 5.1.0 기준)
+- Spring Boot 4.1.4 또는 4.2.1 검증 브랜치입니다. 기존 5.1.0 배포본의 지원 조합과 구분해 주세요.
 - Spring Web MVC(Servlet) 애플리케이션 — WebFlux 는 지원하지 않습니다
 - Maven 3.6.3 이상
-- Spring Security 6.5.11-egov.2 (`egovframe-rte-root` 5.1.0 이 지정하는 eGov 자체 빌드 — 해당 빌드를 받을 수 있는 Maven 저장소 필요)
+- Spring Security 7.1.4 또는 7.2.1 (`spring-security-access` 포함)
 
 ## 📦 설치
 
@@ -67,7 +67,7 @@ Globals.Auth=security
 Spring Security 를 사용하지 않는 애플리케이션(예: `Globals.Auth=session` 으로 access 스타터만 사용)은 Spring Boot 보안 자동구성을 제외하세요.
 
 ```properties
-spring.autoconfigure.exclude=org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration
+spring.autoconfigure.exclude=org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration
 ```
 
 자동구성은 `DataSourceAutoConfiguration` 이후, `SecurityAutoConfiguration` 이전에 적용됩니다.
@@ -225,7 +225,8 @@ INSERT INTO ROLES_HIERARCHY (CHILD_ROLE, PARENT_ROLE) VALUES ('ROLE_USER', 'ROLE
 | 일치하는 보호자원 있음 — 그 외 값(예: 접두사 없는 `ADMIN`) | 판정에 사용하지 않음. 허용 조건이 하나도 없으면 거부 |
 | 일치하는 보호자원 없음 | `permit-all-list` 이면 허용, 그 외는 인증 사용자(익명 제외)면 허용 |
 
-- 거부 시 : 익명 사용자는 `login-url` 로 리다이렉트, 인증 사용자는 `access-denied-url`(CSRF 오류는 `csrf-access-denied-url`)로 forward 합니다(forward 1회).
+- 미인증 요청은 `Accept: application/json`이면 401을 반환하고, 일반 화면 요청은 `login-url`로 리다이렉트합니다.
+- 권한 부족과 CSRF 오류는 403을 설정하고 각각 `access-denied-url`, `csrf-access-denied-url`로 한 번 전달합니다.
 - `permit-all-list` 경로라도 일치하는 보호자원이 있으면 보호자원 규칙이 먼저 적용됩니다.
 - 정규식으로 처리되는 패턴 : `\A`, `^` 로 시작하거나 `\Z` 를 포함하거나 `$` 로 끝나는 패턴(`request-matcher-type=url` 일 때).
 

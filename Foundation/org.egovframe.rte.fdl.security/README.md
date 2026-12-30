@@ -1,9 +1,9 @@
 # egovframe-rte-fdl-security
 
-`egovframe-rte-fdl-security`는 **Spring Security 6.5** 기반으로 **폼 로그인·세션·URL(요청) 단위 접근제어**를 구성하고, **DB에서 URL–권한 매핑·사용자·역할 계층**을 읽어 쓰도록 돕는 라이브러리입니다.
+`egovframe-rte-fdl-security`는 **폼 로그인·세션·URL(요청) 단위 접근제어**를 구성하고, **DB에서 URL–권한 매핑·사용자·역할 계층**을 읽어 쓰도록 돕는 라이브러리입니다.
 
 - **Artifact**: `org.egovframe.rte:egovframe-rte-fdl-security:5.1.0`
-- **Runtime**: Java 17, Spring Framework 6.2, Spring Security 6.5
+- **이 소스의 이행 대상**: Java 17, Spring Framework 7, Spring Security 7. 상위 POM의 기본 버전과 기존 배포판의 지원 범위는 바뀌지 않습니다.
 
 ---
 
@@ -25,8 +25,10 @@ org/egovframe/rte/fdl/security/
 ## 주요 동작 개요
 
 - **인증**: `DaoAuthenticationProvider`(ID salt 방식은 `EgovDaoAuthenticationProvider`) + `EgovJdbcUserDetailsManager`(JDBC 사용자/권한 조회) + 설정에 따른 `PasswordEncoder`(BCrypt(기본), SHA 계열, `egov-sha256`, MD5, LDAP, noop 등).
-- **URL 인가**: `FilterSecurityInterceptor` + `EgovReloadableFilterInvocationSecurityMetadataSource`로 **요청 URL과 매칭되는 권한**을 판단. `reload()` 시 DB 변경을 런타임에 반영 가능.
-- **permitAll**: `permitAllList`(CSV)는 PathPattern 또는 정규식(`\A`, `^`, `\Z`, `$` 포함 시 `RegexRequestMatcher`)으로 처리.
+- **URL 인가**: `FilterSecurityInterceptor`와 `EgovReloadableFilterInvocationSecurityMetadataSource`로 DB 조회 순서에서 처음 일치하는 URL의 권한을 검사합니다. `reload()`로 변경 사항을 반영할 수 있습니다.
+- **거부 응답**: 미인증 JSON 요청(`Accept: application/json`)에는 401을 반환하고 일반 화면 요청은 로그인 화면으로 이동합니다. 권한 부족과 CSRF 오류는 403을 설정하고 각각 지정한 오류 화면으로 전달합니다.
+- **DB 경로**: `requestMatcherType`이 `regex`(기본값) 또는 `ciRegex`이면 쿼리 문자열까지 정규식으로 비교합니다. `ciRegex`는 대소문자를 구분하지 않습니다. `ant` 등 그 밖의 값은 `PathPatternRequestMatcher`를 사용하므로 컨텍스트 경로를 뺀 `/` 시작 패턴을 지정하세요.
+- **permitAll**: DB 권한 검사를 통과한 요청에 `permitAllList`(CSV)를 적용합니다. `\A`나 `^`로 시작하거나 `\Z`나 `$`가 포함된 패턴은 정규식으로, 나머지는 `PathPatternRequestMatcher`로 비교합니다.
 - **그 외**: 동시 세션 제한, CSRF/헤더(XFO, XSS, Cache-Control), 로그인 실패·접근 거부 핸들러 등.
 
 ---
@@ -51,7 +53,7 @@ org/egovframe/rte/fdl/security/
 |--------|------|
 | **`EgovReloadableFilterInvocationSecurityMetadataSource`** | `RequestMatcher` → `ConfigAttribute` 맵으로 URL별 권한 조회. `reload()` 시 `SecuredObjectService`로 DB를 다시 읽어 맵 갱신. |
 | **`UrlResourcesMapFactoryBean`** | DB 기반 URL–권한 맵을 FactoryBean으로 제공. |
-| **`MethodResourcesMapFactoryBean`** | **Spring Security 6.x에서는 DB 기반 메서드 권한 매핑이 지원되지 않아** `init()` 시 **빈 맵**만 반환. 메서드 보안은 아래 **어노테이션·Pointcut 방식**으로 서비스에서 별도 구성. |
+| **`MethodResourcesMapFactoryBean`** | DB 기반 메서드 권한 매핑을 지원하지 않으므로 빈 맵만 반환합니다. 메서드 보안은 아래 **어노테이션·Pointcut 방식**으로 서비스에서 별도 구성합니다. |
 | **`DataSourceFactoryBean`**, **`UsersQueryFactoryBean`**, **`AuthoritiesQueryFactoryBean`**, **`MapClassFactoryBean`**, **`RequestMatcherTypeFactoryBean`** | 설정·DataSource·JDBC 쿼리·UserDetails 매핑 클래스·요청 매처 타입(ant/regex 등) 주입. |
 | **`EgovLoginFailHandler`**, **`EgovAccessDeniedHandler`** | 로그인 실패·접근 거부 처리. |
 
@@ -90,7 +92,7 @@ org/egovframe/rte/fdl/security/
 </dependency>
 ```
 
-서비스에 **`DataSource`** Bean(설정의 `dataSource` 이름과 일치), **`spring-security-config`**가 끌려오며 **웹 애플리케이션**이어야 합니다.
+웹 애플리케이션에 설정의 `dataSource` 이름과 일치하는 **`DataSource`** 빈이 필요합니다. Spring Security 7에서는 `spring-security-config`와 URL 권한 검사에 필요한 `spring-security-access`를 같은 버전으로 맞추세요.
 
 ### 2) 설정 파일
 
@@ -126,7 +128,7 @@ public class EgovSecurityImportConfig {
 
 ## Spring Security — 메서드 기반 설정 예시
 
-Spring Security 6에서는 **메서드 단위**는 주로 **`@EnableMethodSecurity` + SpEL 어노테이션**으로 둡니다.  
+**메서드 단위**의 권한은 **`@EnableMethodSecurity`와 SpEL 어노테이션**으로 지정합니다.
 (`MethodResourcesMapFactoryBean`은 빈 맵만 제공하므로, **DB로 메서드 권한을 일괄 로딩하는 구 방식은 이 모듈에서 사용하지 않습니다**.)
 
 ### 별도 설정 클래스 (웹 설정과 분리)
@@ -256,17 +258,11 @@ public class PointcutMethodSecurityConfig {
 
 ## 빌드
 
-```bash
-# 이 모듈 디렉터리에서 실행
-mvn clean package
-```
+상위 POM의 기본 조합은 Spring Security 6이므로 이 소스를 빌드할 때는 Spring Framework 7과 Spring Security 7을 함께 지정해야 합니다. `spring-security-access`는 Spring Security 7에서 분리된 모듈입니다.
 
 ## 테스트
 
-```bash
-# 단위/통합 테스트 실행
-mvn test
-```
+테스트에는 빌드와 동일한 Spring 조합, Servlet 6.1, Spring Test, JUnit Jupiter, HSQLDB, Commons DBCP와 EasyMock이 필요합니다.
 
 ## 최소 설정 예시
 

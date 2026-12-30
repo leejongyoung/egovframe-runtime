@@ -20,6 +20,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UserDetailsService;
 
 /**
  * 사용자 ID를 salt로 사용하는 비밀번호 검증을 수행하는 AuthenticationProvider.
@@ -37,9 +38,10 @@ import org.springframework.security.core.userdetails.UserDetails;
  */
 public class EgovDaoAuthenticationProvider extends DaoAuthenticationProvider {
 
-    private EgovIdSaltSha256PasswordEncoder idSaltPasswordEncoder;
+    private final EgovIdSaltSha256PasswordEncoder idSaltPasswordEncoder;
 
-    public void setIdSaltPasswordEncoder(EgovIdSaltSha256PasswordEncoder idSaltPasswordEncoder) {
+    public EgovDaoAuthenticationProvider(UserDetailsService users, EgovIdSaltSha256PasswordEncoder idSaltPasswordEncoder) {
+        super(users);
         this.idSaltPasswordEncoder = idSaltPasswordEncoder;
     }
 

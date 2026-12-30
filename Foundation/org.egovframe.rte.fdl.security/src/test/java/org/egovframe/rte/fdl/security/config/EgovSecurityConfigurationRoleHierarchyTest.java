@@ -10,17 +10,25 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.access.hierarchicalroles.RoleHierarchy;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
+import java.util.List;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * sqlHierarchicalRoles를 설정하지 않은 배포(DB 기반 role hierarchy 미사용)에서
- * 로그인 경로가 NPE 없이 동작하는지 검증.
+ * 기본 역할 계층을 적용하는지 확인합니다.
  *
  * 전용 in-memory DB 사용 : 공유 "testdb" 재사용 시 컨텍스트 캐시 분리로 testdb.sql 이
  * 두 번 실행되어 "object name already exists" 발생
@@ -38,9 +46,34 @@ public class EgovSecurityConfigurationRoleHierarchyTest {
 
     @Test
     public void testLoadUserByUsernameWorksWithoutSqlHierarchicalRoles() {
-        // sqlHierarchicalRoles 미설정 시 HierarchyStringsFactoryBean 기본값("ROLE_ADMIN > ROLE_USER > ROLE_ANONYMOUS") 사용
-        // (roleHierarchy() 가 null 반환 시 loadUserByUsername() NPE)
-        assertDoesNotThrow(() -> jdbcUserService.loadUserByUsername("user"));
+        var userRoles = jdbcUserService.loadUserByUsername("user").getAuthorities();
+        assertTrue(userRoles.stream().anyMatch(role -> "ROLE_ANONYMOUS".equals(role.getAuthority())));
+        assertFalse(userRoles.stream().anyMatch(role -> "ROLE_ADMIN".equals(role.getAuthority())));
+
+        var adminRoles = jdbcUserService.loadUserByUsername("admin").getAuthorities();
+        assertTrue(adminRoles.stream().anyMatch(role -> "ROLE_USER".equals(role.getAuthority())));
+        assertTrue(adminRoles.stream().anyMatch(role -> "ROLE_ANONYMOUS".equals(role.getAuthority())));
+    }
+
+    @Test
+    public void authorizesAnyDirectOrInheritedRole(@Autowired RoleHierarchy hierarchy) {
+        var manager = new EgovMultipleRoleAuthorizationManager(List.of("ROLE_RESTRICTED", "ROLE_USER"), hierarchy);
+        var context = new RequestAuthorizationContext(new MockHttpServletRequest("GET", "/sample/detail"));
+        var admin = UsernamePasswordAuthenticationToken.authenticated("admin", null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
+        var buyer = UsernamePasswordAuthenticationToken.authenticated("buyer", null, List.of(new SimpleGrantedAuthority("ROLE_RESTRICTED")));
+        var guest = UsernamePasswordAuthenticationToken.authenticated("guest", null, List.of(new SimpleGrantedAuthority("ROLE_ANONYMOUS")));
+
+        assertTrue(manager.authorize(() -> admin, context).isGranted());
+        assertTrue(manager.authorize(() -> buyer, context).isGranted());
+        assertFalse(manager.authorize(() -> guest, context).isGranted());
+        assertFalse(manager.authorize(() -> null, context).isGranted());
+    }
+
+    @Test
+    public void eccpLoginInheritsUserRole(@Autowired AuthenticationManager authenticationManager) {
+        var login = UsernamePasswordAuthenticationToken.unauthenticated("admin", "1");
+        var authentication = authenticationManager.authenticate(login);
+        assertTrue(authentication.getAuthorities().contains(new SimpleGrantedAuthority("ROLE_USER")));
     }
 
     @Configuration
@@ -72,8 +105,7 @@ public class EgovSecurityConfigurationRoleHierarchyTest {
         @Bean
         @Primary
         public EgovSecurityConfig egovSecurityConfig() {
-            // egov-security-config.properties 와 동일 구성 (securityFilterChain() 기동에 필요),
-            // 단 sqlHierarchicalRoles 만 의도적으로 비움 (재현 시나리오)
+            // 계층 쿼리 없이 기본 역할 계층과 ID salt 방식의 별칭을 사용합니다.
             EgovSecurityConfig config = new EgovSecurityConfig();
             config.setId("noHierarchyConfig");
             config.setLoginUrl("/uat/uia/egovLoginUsr.do");
@@ -89,7 +121,7 @@ public class EgovSecurityConfigurationRoleHierarchyTest {
                     "SELECT USER_ID, AUTHOR_CODE AS AUTHORITY FROM AUTHORITIES WHERE USER_ID = ?");
             config.setJdbcMapClass("org.egovframe.rte.fdl.security.userdetails.EgovUserDetailsMapping");
             config.setRequestMatcherType("regex");
-            config.setHash("egov-sha256");
+            config.setHash("eccp");
             config.setHashBase64(true);
             config.setConcurrentMaxSessons(1);
             config.setConcurrentExpiredUrl("/EgovContent.do");

@@ -6,7 +6,6 @@ import org.egovframe.rte.fdl.security.config.EgovSecurityConfig;
 import org.egovframe.rte.fdl.security.config.EgovSecurityConfiguration;
 import org.egovframe.rte.fdl.security.config.EgovSecurityTestConfig;
 import org.egovframe.rte.fdl.security.config.EgovSecurityTestDatasource;
-import org.egovframe.rte.fdl.security.userdetails.EgovUserDetailsVO;
 import org.egovframe.rte.fdl.security.userdetails.util.EgovUserDetailsHelper;
 import org.egovframe.rte.fdl.security.web.CategoryController;
 import org.junit.jupiter.api.AfterEach;
@@ -219,8 +218,8 @@ public class EgovSecurityConfigTest {
         FilterChainProxy filterChainProxy = (FilterChainProxy) context.getBean(BeanIds.SPRING_SECURITY_FILTER_CHAIN);
 
         for (String path : new String[] { "/sample/detail", "/sample/add", "/test.do" }) {
-            MockHttpServletRequest request = new MockHttpServletRequest();
-            request.setMethod("GET");
+            MockHttpServletRequest request = new MockHttpServletRequest("GET", "/portal" + path);
+            request.setContextPath("/portal");
             request.setServletPath(path);
             MockHttpServletResponse response = new MockHttpServletResponse();
             MockFilterChain chain = new MockFilterChain();
@@ -234,7 +233,7 @@ public class EgovSecurityConfigTest {
      */
     @Test
     public void testFailureUrlInvocation() throws Exception {
-        FilterChainProxy filterChainProxy = (FilterChainProxy) context.getBean(BeanIds.FILTER_CHAIN_PROXY);
+        FilterChainProxy filterChainProxy = context.getBean(BeanIds.SPRING_SECURITY_FILTER_CHAIN, FilterChainProxy.class);
 
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setMethod("GET");
@@ -261,6 +260,21 @@ public class EgovSecurityConfigTest {
 
         assertNull(response.getRedirectedUrl());
         LOGGER.debug("### EgovSecurityConfigTest.testFailureUrlInvocation getRedirectedUrl is null");
+    }
+
+    @Test
+    public void databaseRuleStillProtectsMatchingPermitAllPath() throws Exception {
+        Filter filter = context.getBean(BeanIds.SPRING_SECURITY_FILTER_CHAIN, Filter.class);
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/portal/sale/index.do");
+        request.setContextPath("/portal");
+        request.setServletPath("/sale/index.do");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(request, response, chain);
+
+        assertNull(chain.getRequest());
+        assertTrue(response.getRedirectedUrl().endsWith("/portal" + context.getBean(EgovSecurityConfig.class).getLoginUrl()));
     }
 
     /**
@@ -339,37 +353,21 @@ public class EgovSecurityConfigTest {
         }
     }
 
-    /**
-     * 익명 사용자 처리 테스트 (main 클래스 수정 사항 반영)
-     */
     @Test
-    public void testAnonymousUserHandling() {
+    public void testAnonymousUserHandling() throws Exception {
         SecurityContextHolder.clearContext();
+        assertFalse(EgovUserDetailsHelper.isAuthenticated());
+        assertNull(EgovUserDetailsHelper.getAuthenticatedUser());
 
-        Boolean isAuthenticated = EgovUserDetailsHelper.isAuthenticated();
-        LOGGER.debug("### 익명 사용자 인증 상태: {}", isAuthenticated);
-
-        EgovUserDetailsVO user = (EgovUserDetailsVO) EgovUserDetailsHelper.getAuthenticatedUser();
-        LOGGER.debug("### 익명 사용자 정보: {}", user);
-
-        List<String> authorities = EgovUserDetailsHelper.getAuthorities();
-        LOGGER.debug("### 익명 사용자 권한: {}", authorities);
-
-        FilterChainProxy filterChainProxy = (FilterChainProxy) context.getBean(BeanIds.SPRING_SECURITY_FILTER_CHAIN);
-
-        MockHttpServletRequest request = new MockHttpServletRequest();
-        request.setMethod("GET");
-        request.setServletPath("/index.do");
-
+        Filter filter = context.getBean(BeanIds.SPRING_SECURITY_FILTER_CHAIN, Filter.class);
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/portal/css/theme.css");
+        request.setContextPath("/portal");
+        request.setServletPath("/css/theme.css");
         MockHttpServletResponse response = new MockHttpServletResponse();
         MockFilterChain chain = new MockFilterChain();
+        filter.doFilter(request, response, chain);
 
-        try {
-            filterChainProxy.doFilter(request, response, chain);
-            LOGGER.debug("### 익명 사용자 /index.do 접근 결과 - 리다이렉트 URL: {}", response.getRedirectedUrl());
-            LOGGER.debug("### 익명 사용자 /index.do 접근 결과 - 상태 코드: {}", response.getStatus());
-        } catch (Exception e) {
-            LOGGER.debug("### 익명 사용자 접근 테스트 실패", e);
-        }
+        assertNotNull(chain.getRequest());
+        assertNull(response.getRedirectedUrl());
     }
 }

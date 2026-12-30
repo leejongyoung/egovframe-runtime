@@ -58,22 +58,8 @@ public class EgovMultipleRoleAuthorizationManager implements AuthorizationManage
     }
 
     @Override
-    public AuthorizationResult authorize(Supplier<Authentication> authentication, RequestAuthorizationContext context) {
-        return decide(authentication.get());
-    }
-
-    /**
-     * Spring Security 6.5 의 추상 메서드이며 RequestMatcherDelegatingAuthorizationManager 가 호출하므로 authorize 와 같은 판정을 반환한다.
-     *
-     * @deprecated {@link #authorize(Supplier, RequestAuthorizationContext)} 를 사용
-     */
-    @Deprecated
-    @Override
-    public AuthorizationDecision check(Supplier<Authentication> authentication, RequestAuthorizationContext context) {
-        return decide(authentication.get());
-    }
-
-    private AuthorizationDecision decide(Authentication auth) {
+    public AuthorizationResult authorize(Supplier<? extends Authentication> authentication, RequestAuthorizationContext context) {
+        Authentication auth = authentication.get();
         if (auth == null || !auth.isAuthenticated()) {
             return new AuthorizationDecision(false);
         }

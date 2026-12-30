@@ -25,7 +25,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDecisionManager;
 import org.springframework.security.access.ConfigAttribute;
 import org.springframework.security.access.hierarchicalroles.RoleHierarchy;
@@ -42,7 +43,6 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.annotation.web.configurers.HeadersConfigurer;
-import org.springframework.security.core.authority.mapping.GrantedAuthoritiesMapper;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.LdapShaPasswordEncoder;
 import org.springframework.security.crypto.password.MessageDigestPasswordEncoder;
@@ -51,11 +51,14 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.access.intercept.FilterSecurityInterceptor;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.AnyRequestMatcher;
+import org.springframework.security.web.util.matcher.MediaTypeRequestMatcher;
 import org.springframework.security.web.util.matcher.RegexRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.util.ObjectUtils;
@@ -109,10 +112,10 @@ public class EgovSecurityConfiguration {
     /**
      * permitAll 문자열 CSV → RequestMatcher 리스트로 변환
      * - 정규식(\\A, ^, \\Z, $ 포함)은 RegexRequestMatcher
-     * - 그 외는 정적 리소스 정적 리소스/일반 경로 → PathPattern 매처 사용
+     * - 그 외의 경로는 PathPatternRequestMatcher로 처리합니다.
      */
-    private static List<RequestMatcher> buildPermitAllMatchers(String csv, PathPatternRequestMatcher.Builder pp) {
-        if (ObjectUtils.isEmpty(csv)) return new ArrayList<>();
+    private static List<RequestMatcher> buildPermitAllMatchers(String csv) {
+        if (ObjectUtils.isEmpty(csv)) return List.of();
         String[] tokens = csv.split(",");
         List<RequestMatcher> out = new ArrayList<>();
         for (String raw : tokens) {
@@ -121,85 +124,10 @@ public class EgovSecurityConfiguration {
             if (p.startsWith("\\A") || p.startsWith("^") || p.contains("\\Z") || p.contains("$")) {
                 out.add(new RegexRequestMatcher(p, null));
             } else {
-                out.add(pp.matcher(p));
+                out.add(PathPatternRequestMatcher.pathPattern(p));
             }
         }
         return out;
-    }
-
-    /**
-     * DB에서 URL/정규식 권한 매핑을 읽어와서 RequestMatcher + authorities로 변환
-     * 동일한 URL에 대해 여러 권한이 있는 경우 그룹화하여 처리
-     * DB의 ORDER BY 절(sort_order)에 따라 LinkedHashMap의 삽입 순서 유지 (1차 정렬)
-     * 동일 URL에 대한 중복 제거 후 구체성 계산으로 추가 정렬 (2차 정렬)
-     */
-    private static Map<RequestMatcher, Collection<String>> loadUrlAuthorizationsFromDb(EgovSecurityConfig props, JdbcTemplate jdbc, PathPatternRequestMatcher.Builder pp) {
-        // LinkedHashMap : SQL ORDER BY 순서 유지
-        Map<String, Collection<String>> urlToAuthorities = new LinkedHashMap<>();
-
-        // URL 패턴의 원래 순서를 보존하기 위한 리스트
-        List<String> urlOrder = new ArrayList<>();
-
-        if (!ObjectUtils.isEmpty(props.getSqlRolesAndUrl())) {
-            jdbc.query(props.getSqlRolesAndUrl(), rs -> {
-                String url = rs.getString("url");
-                String auth = rs.getString("authority");
-                if (!ObjectUtils.isEmpty(url) && !ObjectUtils.isEmpty(auth)) {
-                    // 처음 등장하는 URL 패턴의 순서 기록
-                    if (!urlToAuthorities.containsKey(url)) {
-                        urlOrder.add(url);
-                    }
-                    urlToAuthorities.computeIfAbsent(url, k -> new ArrayList<>()).add(auth);
-                }
-            });
-        }
-
-        // URL 패턴 구체성 내림차순 정렬 (DB ORDER BY 이후 2차 정렬)
-        urlOrder.sort((url1, url2) -> {
-            // 더 구체적인 패턴(길이가 길고 와일드카드가 적은)이 먼저 오도록 정렬
-            int specificity1 = calculateUrlSpecificity(url1);
-            int specificity2 = calculateUrlSpecificity(url2);
-            return Integer.compare(specificity2, specificity1); // 내림차순 정렬
-        });
-
-        // 정렬된 순서대로 RequestMatcher와 매핑
-        Map<RequestMatcher, Collection<String>> result = new LinkedHashMap<>();
-        for (String url : urlOrder) {
-            Collection<String> authorities = urlToAuthorities.get(url);
-
-            RequestMatcher matcher;
-            if (url.startsWith("\\A") || url.startsWith("^") || url.contains("\\Z") || url.contains("$")) {
-                matcher = new RegexRequestMatcher(url, null);
-            } else {
-                matcher = pp.matcher(url);
-            }
-            result.put(matcher, authorities);
-        }
-
-        return result;
-    }
-
-    /**
-     * URL 패턴의 구체성을 계산하여 반환함. 구체적인 패턴일수록 높은 점수를 반환함.
-     */
-    private static int calculateUrlSpecificity(String urlPattern) {
-        int specificity = 0;
-
-        // 기본 길이 점수 (긴 패턴이 더 구체적)
-        specificity += urlPattern.length() * 10;
-
-        // 와일드카드 패널티 (와일드카드가 적을수록 더 구체적)
-        specificity -= (urlPattern.split("\\*").length - 1) * 100;
-        specificity -= (urlPattern.split("\\.\\*").length - 1) * 50;
-
-        // 정확한 경로 구분자 보너스
-        specificity += urlPattern.split("/").length * 5;
-
-        return specificity;
-    }
-
-    private static boolean isIdSaltHash(String securityHash) {
-        return "eccp".equals(securityHash) || "egov-sha256".equals(securityHash);
     }
 
     @Bean
@@ -213,6 +141,7 @@ public class EgovSecurityConfiguration {
             case "plaintext":
             case "noop":
                 return NoOpPasswordEncoder.getInstance();
+            case "eccp":
             case "egov-sha256":
                 return new EgovIdSaltSha256PasswordEncoder();
             case "ldap":
@@ -241,22 +170,15 @@ public class EgovSecurityConfiguration {
 
     @Bean
     public AuthenticationManager authenticationManager(EgovSecurityConfig securityConfig, PasswordEncoder passwordEncoder) {
-        String rawHash = securityConfig != null ? securityConfig.getHash() : null;
-        String securityHash = (rawHash == null || rawHash.trim().isEmpty()) ? DEFAULT_HASH : rawHash.trim().toLowerCase(Locale.ROOT);
-
+        EgovJdbcUserDetailsManager users = jdbcUserService(securityConfig);
         DaoAuthenticationProvider provider;
-        if (isIdSaltHash(securityHash)) {
-            EgovDaoAuthenticationProvider egovProvider = new EgovDaoAuthenticationProvider();
-            egovProvider.setIdSaltPasswordEncoder((EgovIdSaltSha256PasswordEncoder) passwordEncoder);
-            provider = egovProvider;
+        if (passwordEncoder instanceof EgovIdSaltSha256PasswordEncoder idSaltEncoder) {
+            provider = new EgovDaoAuthenticationProvider(users, idSaltEncoder);
         } else {
-            provider = new DaoAuthenticationProvider();
+            provider = new DaoAuthenticationProvider(users);
             provider.setPasswordEncoder(passwordEncoder);
         }
-        provider.setUserDetailsService(jdbcUserService(securityConfig));
-
-        GrantedAuthoritiesMapper mapper = new RoleHierarchyAuthoritiesMapper(roleHierarchy(securityConfig));
-        provider.setAuthoritiesMapper(mapper);
+        provider.setAuthoritiesMapper(new RoleHierarchyAuthoritiesMapper(roleHierarchy(securityConfig)));
 
         return new ProviderManager(provider);
     }
@@ -298,9 +220,7 @@ public class EgovSecurityConfiguration {
      */
     @Bean
     public RoleHierarchy roleHierarchy(EgovSecurityConfig securityConfig) {
-        RoleHierarchyImpl hierarchy = new RoleHierarchyImpl();
-        hierarchy.setHierarchy(hierarchyStrings(securityConfig));
-        return hierarchy;
+        return RoleHierarchyImpl.fromHierarchy(hierarchyStrings(securityConfig));
     }
 
     @Bean
@@ -335,9 +255,7 @@ public class EgovSecurityConfiguration {
 
     @Bean
     public UsernamePasswordAuthenticationFilter usernamePasswordAuthenticationFilter(AuthenticationManager authenticationManager) {
-        UsernamePasswordAuthenticationFilter filter = new UsernamePasswordAuthenticationFilter();
-        filter.setAuthenticationManager(authenticationManager);
-        return filter;
+        return new UsernamePasswordAuthenticationFilter(authenticationManager);
     }
 
     @Bean
@@ -362,12 +280,8 @@ public class EgovSecurityConfiguration {
 
     @Bean
     public EgovReloadableFilterInvocationSecurityMetadataSource databaseSecurityMetadataSource(EgovSecurityConfig securityConfig) {
-        LinkedHashMap<RequestMatcher, List<ConfigAttribute>> list = new LinkedHashMap<>(requestMap(securityConfig).getObject());
-        LinkedHashMap<RequestMatcher, Collection<ConfigAttribute>> collect = new LinkedHashMap<>();
-        for (RequestMatcher key : list.keySet()) {
-            collect.put(key, list.get(key));
-        }
-        EgovReloadableFilterInvocationSecurityMetadataSource source = new EgovReloadableFilterInvocationSecurityMetadataSource(collect);
+        LinkedHashMap<RequestMatcher, Collection<ConfigAttribute>> rules = new LinkedHashMap<>(requestMap(securityConfig).getObject());
+        EgovReloadableFilterInvocationSecurityMetadataSource source = new EgovReloadableFilterInvocationSecurityMetadataSource(rules);
         source.setSecuredObjectService(securedObjectService(securityConfig));
         return source;
     }
@@ -409,18 +323,12 @@ public class EgovSecurityConfiguration {
         // 익명사용자 활성화
         http.anonymous(Customizer.withDefaults());
 
-        // AntPathRequestMatcher를 대체, Spring Web MVC의 PathPatternParser 기반으로 동작
-        var pp = PathPatternRequestMatcher.withDefaults();
-
-        // permitAll 목록
-        List<RequestMatcher> permitAll = buildPermitAllMatchers(securityConfig.getPermitAllList(), pp);
-
-        // 인가 규칙: permitAll 후 나머지는 FilterSecurityInterceptor(databaseSecurityMetadataSource)에서 URL별 권한 판단
+        // DB 권한 검사를 먼저 통과한 요청에만 공개 경로와 인증 규칙을 적용합니다.
+        List<RequestMatcher> permitAll = buildPermitAllMatchers(securityConfig.getPermitAllList());
         http.authorizeHttpRequests(auth -> {
             if (!permitAll.isEmpty()) {
                 auth.requestMatchers(permitAll.toArray(new RequestMatcher[0])).permitAll();
             }
-            // 나머지 URL : FilterSecurityInterceptor 가 요청 시점 조회 (reload 반영)
             auth.anyRequest().authenticated();
         });
 
@@ -465,10 +373,12 @@ public class EgovSecurityConfiguration {
         );
 
         // 예외 처리/헤더
-        http.exceptionHandling(exceptionHandling ->
-                exceptionHandling.authenticationEntryPoint(loginUrlAuthenticationEntryPoint(securityConfig))
-                        .accessDeniedHandler(egovAccessDeniedHandler(securityConfig))
-        );
+        MediaTypeRequestMatcher json = new MediaTypeRequestMatcher(MediaType.APPLICATION_JSON);
+        json.setIgnoredMediaTypes(Set.of(MediaType.ALL));
+        http.exceptionHandling(exceptions -> exceptions
+                .defaultAuthenticationEntryPointFor(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED), json)
+                .defaultAuthenticationEntryPointFor(loginUrlAuthenticationEntryPoint(securityConfig), AnyRequestMatcher.INSTANCE)
+                .accessDeniedHandler(egovAccessDeniedHandler(securityConfig)));
 
         http.headers(headers -> {
 

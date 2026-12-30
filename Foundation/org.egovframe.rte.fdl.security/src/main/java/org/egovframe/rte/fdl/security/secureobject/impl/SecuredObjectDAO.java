@@ -23,6 +23,8 @@ import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.access.ConfigAttribute;
 import org.springframework.security.access.SecurityConfig;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.util.ObjectUtils;
 import org.springframework.util.StringUtils;
 
@@ -145,12 +147,11 @@ public class SecuredObjectDAO {
     }
 
     /**
-     * URL 리소스 유형에 대한 할당된 롤 정보를 가져온다.
-     * (Spring Security 6.x에서는 DB 기반 method/pointcut 권한 미지원)
+     * URL에 할당된 역할을 DB 조회 순서대로 가져옵니다.
      */
     public LinkedHashMap<Object, List<ConfigAttribute>> getRolesAndResources(String resourceType, String requestMatcherType) {
         if (!"url".equals(resourceType)) {
-            throw new UnsupportedOperationException("Only resourceType 'url' is supported in Spring Security 6.x. Use @EnableMethodSecurity and @PreAuthorize for method-level authorization.");
+            throw new UnsupportedOperationException("Only resourceType 'url' is supported. Use @EnableMethodSecurity and @PreAuthorize for method-level authorization.");
         }
 
         LinkedHashMap<Object, List<ConfigAttribute>> resourcesMap = new LinkedHashMap<>();
@@ -162,17 +163,17 @@ public class SecuredObjectDAO {
         Map<String, Object> tempMap;
         String preResource = null;
         String presentResourceStr;
-        Object presentResource;
+        RequestMatcher presentResource;
         while (itr.hasNext()) {
             tempMap = itr.next();
             presentResourceStr = (String) tempMap.get(resourceType);
 
-            if (requestMatcherType != null && requestMatcherType.equalsIgnoreCase("regex")) {
+            if ("regex".equalsIgnoreCase(requestMatcherType)) {
                 presentResource = new SelfRegexRequestMatcher(presentResourceStr, null);
-            } else if (requestMatcherType != null && requestMatcherType.equalsIgnoreCase("ciRegex")) {
+            } else if ("ciRegex".equalsIgnoreCase(requestMatcherType)) {
                 presentResource = new SelfRegexRequestMatcher(presentResourceStr, null, true);
             } else {
-                presentResource = presentResourceStr;
+                presentResource = PathPatternRequestMatcher.pathPattern(presentResourceStr);
             }
 
             List<ConfigAttribute> configList = new LinkedList<>();
