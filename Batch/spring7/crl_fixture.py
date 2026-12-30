@@ -15,7 +15,8 @@ class Lists(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_CONNECT(self):
-        if self.path not in ('crl.batch.test:443', 'pki.batch.internal:443', '10.23.45.67:443', 'crl.batch.local:443'):
+        if self.path not in ('crl.batch.test:443', 'pki.batch.internal:443', '10.23.45.67:443',
+                             'crl.batch.local:443', 'witness.batch.test:443'):
             self.send_error(403)
             return
         self.send_response_only(200, 'Connection established')
@@ -63,6 +64,7 @@ def serve(keys, live, command):
             'http://crl.batch.local/other.crl',
         )}
         for url, path in list(server.paths.items()):
+            server.paths['https://witness.batch.test/' + path.name] = live.parent / 'witness' / path.name
             if url.startswith('http://'):
                 server.paths['https://' + url[7:]] = live.parent / 'authority' / path.name
         threading.Thread(target=server.serve_forever, daemon=True).start()

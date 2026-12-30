@@ -44,6 +44,7 @@ import java.util.regex.Pattern;
 public final class Batch5Revocation {
     private static final String ISSUER = "egovframe.batch5.crl-issuer";
     private static final String SOURCE = "egovframe.batch5.crl-source";
+    private static final String WITNESS = "egovframe.batch5.crl-witness";
     private static final Pattern NAMED = Pattern.compile("\\.[A-Za-z0-9_-]+");
     private static final int MAX_BYTES = 16 * 1024 * 1024;
     private final Set<CodeSigner> registered = new HashSet<>();
@@ -70,7 +71,7 @@ public final class Batch5Revocation {
         verify(registered);
     }
 
-    private record Authority(X509Certificate issuer, String source) {
+    private record Authority(X509Certificate issuer, String source, URI witness) {
         boolean issued(X509Certificate certificate) throws GeneralSecurityException {
             if (!certificate.getIssuerX500Principal().equals(issuer.getSubjectX500Principal())) {
                 return false;
@@ -93,6 +94,8 @@ public final class Batch5Revocation {
                 suffixes.add(key.substring(ISSUER.length()));
             } else if (key.equals(SOURCE) || key.startsWith(SOURCE + ".")) {
                 suffixes.add(key.substring(SOURCE.length()));
+            } else if (key.equals(WITNESS) || key.startsWith(WITNESS + ".")) {
+                suffixes.add(key.substring(WITNESS.length()));
             }
         }
         if (suffixes.isEmpty()) {
@@ -107,9 +110,14 @@ public final class Batch5Revocation {
             if (source != null && source.isBlank()) {
                 throw new SecurityException(SOURCE + suffix + " 설정이 필요합니다.");
             }
+            String reference = properties.getProperty(WITNESS + suffix);
+            URI witness = reference == null ? null : URI.create(reference);
+            if (witness != null && (!"https".equalsIgnoreCase(witness.getScheme()) || !Batch5DistributionPoint.eligible(witness))) {
+                throw new SecurityException(WITNESS + suffix + "에 유효한 HTTPS 대조처가 필요합니다.");
+            }
             Path path = localPath(ISSUER + suffix, properties.getProperty(ISSUER + suffix, ""));
             try (var input = Files.newInputStream(path)) {
-                result.add(new Authority((X509Certificate) factory.generateCertificate(input), source));
+                result.add(new Authority((X509Certificate) factory.generateCertificate(input), source, witness));
             }
         }
         return result;
@@ -172,7 +180,7 @@ public final class Batch5Revocation {
     }
 
     // 같은 CA라도 인증서별로 배포 지점이 다를 수 있어 주소까지 같을 때만 목록을 공유합니다.
-    private record ListKey(Authority authority, URI distributionPoint) { }
+    private record ListKey(Authority authority, Batch5DistributionPoint.Sources sources) { }
 
     static long verify(Set<CodeSigner> signers) {
         try {
@@ -200,21 +208,16 @@ public final class Batch5Revocation {
 
     private static X509CRL loadList(CertificateFactory factory, ListKey key)
             throws IOException, GeneralSecurityException {
-        byte[] encoded = key.distributionPoint() == null ? download(key.authority().source())
-                : Batch5DistributionPoint.download(key.distributionPoint());
+        byte[] encoded = key.authority().source() != null ? download(key.authority().source())
+                : Batch5DistributionPoint.download(key.sources().primary());
         return validateList(factory, key.authority().issuer(), encoded);
     }
 
-    private static X509CRL currentList(CertificateFactory factory, ListKey key, X509Certificate certificate,
-                                       X509CRL candidate) throws IOException, GeneralSecurityException {
-        URI point = key.distributionPoint();
-        if (point == null) {
-            if (key.authority().source().startsWith("https://")) {
-                return candidate;
-            }
-            // 로컬 파일도 최초 발행 기준으로 바로 신뢰하지 않습니다.
-            point = Batch5DistributionPoint.location(certificate);
-        } else if ("https".equalsIgnoreCase(point.getScheme())) {
+    private static X509CRL currentList(CertificateFactory factory, ListKey key, X509CRL candidate)
+            throws IOException, GeneralSecurityException {
+        URI point = key.sources().primary();
+        String source = key.authority().source();
+        if (source != null ? source.startsWith("https://") : "https".equalsIgnoreCase(point.getScheme())) {
             return candidate;
         }
         URI reference = Batch5DistributionPoint.httpsReference(point);
@@ -245,16 +248,23 @@ public final class Batch5Revocation {
         for (int i = 0; i < chain.path().size(); i++) {
             var authority = chain.issuers().get(i);
             var certificate = chain.path().get(i);
-            var key = new ListKey(authority, authority.source() == null ? Batch5DistributionPoint.location(certificate) : null);
+            var sources = Batch5DistributionPoint.sources(certificate, authority.source(), authority.witness());
+            var key = new ListKey(authority, sources);
             var crl = lists.get(key);
-            if (crl == null) {
+            boolean first = crl == null;
+            if (first) {
                 crl = loadList(factory, key);
-                history.observe(authority.issuer(), crl, candidate -> currentList(factory, key, certificate, candidate));
-                lists.put(key, crl);
+                history.observe(authority.issuer(), crl, candidate -> currentList(factory, key, candidate));
             }
             if (crl.isRevoked(certificate)) {
                 throw new SecurityException(i == 0 ? "폐기된 인증서로 서명된 Batch 5 사용자 JAR입니다."
                         : "폐기된 중간 인증기관이 포함된 Batch 5 사용자 JAR입니다.");
+            }
+            // 기존 이력이 있어도 매 검증마다 서로 다른 두 호스트의 서명 대상이 일치해야 승인합니다.
+            if (first) {
+                var witness = validateList(factory, authority.issuer(), Batch5DistributionPoint.download(sources.witness()));
+                history.corroborate(authority.issuer(), witness);
+                lists.put(key, crl);
             }
             pathLists.add(crl);
             expiresAt = Math.min(expiresAt, authority.issuer().getNotAfter().getTime());

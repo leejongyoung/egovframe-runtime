@@ -42,7 +42,7 @@ for ca in issuer root bridge foreign; do
         keytool -certreq -alias "$ca" "${store[@]}" -file "$keys/request"
         keytool -gencert -alias "$parent" "${store[@]}" -infile "$keys/request" -outfile "$keys/reply" \
             -rfc -validity 20 -ext BC:critical=ca:true,pathlen:"$depth" -ext KU:critical=keyCertSign,cRLSign \
-            -ext "CRLDistributionPoints=URI:$origin/$parent.crl"
+            -ext "CRLDistributionPoints=URI:$origin/$parent.crl,URI:http://witness.batch.test/$parent.crl"
         keytool -importcert -noprompt -alias "$ca" "${store[@]}" -file "$keys/reply"
         if [[ $ca == bridge ]]; then
             keytool -gencert -alias root "${store[@]}" -infile "$keys/request" -outfile "$target/reissued.cer" \
@@ -52,14 +52,15 @@ for ca in issuer root bridge foreign; do
     keytool -exportcert -alias "$ca" "${store[@]}" -file "$target/$ca.cer"
 done
 # 같은 이름의 다른 인증서도 구별해야 합니다. 허용 지문은 JAR이 아니라 시험 발급처에서 가져옵니다.
-for alias in fixture partner other expired server missing unsafe; do
+for alias in fixture partner other expired server missing unsafe solo; do
     ca=issuer
     cert=(-ext EKU=codeSigning)
     case "$alias" in
-        fixture) cert+=(-ext CRLDistributionPoints=URI:http://crl.batch.test/issuer.crl) ;;
+        fixture) cert+=(-ext CRLDistributionPoints=URI:http://crl.batch.test/issuer.crl,URI:http://witness.batch.test/issuer.crl) ;;
+        solo) cert+=(-ext CRLDistributionPoints=URI:http://crl.batch.test/issuer.crl) ;;
         partner) ca=foreign
-            cert+=(-ext CRLDistributionPoints=URI:http://crl.batch.test/plain,URI:https://crl.batch.test/foreign.crl) ;;
-        other) cert+=(-ext CRLDistributionPoints=URI:http://crl.batch.local/other.crl) ;;
+            cert+=(-ext CRLDistributionPoints=URI:http://crl.batch.test/plain,URI:https://crl.batch.test/foreign.crl,URI:https://witness.batch.test/foreign.crl) ;;
+        other) cert+=(-ext CRLDistributionPoints=URI:http://crl.batch.local/other.crl,URI:http://witness.batch.test/other.crl) ;;
         expired) cert+=(-startdate -10d) ;;
         server) cert=(-ext EKU=serverAuth) ;;
         unsafe) cert+=(-ext CRLDistributionPoints=URI:http://169.254.169.254/issuer.crl,URI:https://127.0.0.1/issuer.crl,URI:http://user@crl.batch.test/issuer.crl,URI:https://crl.batch.test:444/issuer.crl) ;;
@@ -128,7 +129,7 @@ numbered 12 100 number-older
 numbered 12 30 number-12
 rm "$keys/issuer.key" "$keys/issuer.p12"
 trusted=$(shasum -a 256 "$target/fixture.cer" "$target/partner.cer" | cut -d ' ' -f 1 | paste -sd, -)
-for alias in other expired server missing unsafe; do
+for alias in other expired server missing unsafe solo; do
     jarsigner "${store[@]}" -signedjar "baseline/target/$alias.jar" "$customer" "$alias"
 done
 jarsigner "${store[@]}" -signedjar "$target/single.jar" "$customer" fixture
@@ -140,7 +141,7 @@ jar --update --file baseline/target/partial.jar -C baseline/target/test-classes 
 rm "$keys/test.p12"
 # 배포 지점의 TLS 인증서와 공개 신뢰 저장소는 인수 테스트 JVM에서만 사용합니다.
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 \
-    -subj /CN=crl.batch.test -addext subjectAltName=DNS:crl.batch.test,DNS:pki.batch.internal,DNS:crl.batch.local,IP:10.23.45.67 \
+    -subj /CN=crl.batch.test -addext subjectAltName=DNS:crl.batch.test,DNS:pki.batch.internal,DNS:crl.batch.local,IP:10.23.45.67,DNS:witness.batch.test \
     -addext extendedKeyUsage=serverAuth \
     -keyout "$keys/tls.key" -out "$keys/tls.crt"
 keytool -importcert -noprompt -alias crl-test -file "$keys/tls.crt" -storetype JKS \
@@ -153,6 +154,8 @@ cp "$target/"{foreign,bridge,root}.crl "$target/live/"
 # HTTP 응답을 과거 버전으로 바꿔도 HTTPS 발급처의 원본은 그대로 유지합니다.
 mkdir "$target/authority"
 cp "$target/live/"{issuer,other,bridge}.crl "$target/authority/"
+mkdir "$target/witness"
+cp "$target/live/"*.crl "$target/witness/"
 chmod a-w "$customer"
 shasum -a 256 "$customer" > "$keys/original.sha"
 mvn -B -ntp -f baseline/pom.xml surefire:test

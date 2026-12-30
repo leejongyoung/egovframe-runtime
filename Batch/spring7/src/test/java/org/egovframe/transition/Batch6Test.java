@@ -154,6 +154,7 @@ class Batch6Test {
     static void restoreDistributionPoints() throws Exception {
         Batch5BinaryTest.publish("issuer", "current");
         for (String name : List.of("issuer", "foreign", "bridge", "root")) {
+            Batch5BinaryTest.witness(name, name.equals("issuer") ? "current" : name);
             Files.copy(Batch5BinaryTest.list(name.equals("issuer") ? "current" : name),
                     Path.of("baseline", "target", "live", name + ".crl"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
@@ -203,6 +204,8 @@ class Batch6Test {
         assertThat(repository.getLastJobExecution("receipts", params).getId()).isEqualTo(failed.getId());
         assertThat(Files.readString(output)).isEqualTo(before);
         assertThat(checkpoint.getInt("receipts.sequence")).isEqualTo(2);
+        // 발급처의 HTTPS 원본도 과거 버전으로 되돌아간 경우를 재현합니다.
+        Batch5BinaryTest.publish("issuer", "current");
         // 운영자가 주소를 지정하지 않아도 인증서에 서명된 각 배포 지점의 변경을 반영합니다.
         for (String name : List.of("issuer", "foreign", "bridge", "root")) {
             Path live = Path.of("baseline", "target", "live", name + ".crl");
@@ -214,11 +217,17 @@ class Batch6Test {
                     default -> name + "-revoked";
                 };
                 String reason = name.equals("bridge") || name.equals("root") ? "폐기된 중간 인증기관" : "폐기된 인증서";
+                Batch5BinaryTest.witness(name, revoked);
+                assertThatThrownBy(() -> policy.run(job, params)).isInstanceOf(SecurityException.class)
+                        .hasMessageContaining("발급처의 CRL이 대조처보다 오래됐습니다");
+                assertThat(repository.getLastJobExecution("receipts", params).getId()).isEqualTo(failed.getId());
+                assertThat(Files.readString(output)).isEqualTo(before);
                 Files.copy(Batch5BinaryTest.list(revoked), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 assertThatThrownBy(() -> policy.run(job, params)).isInstanceOf(SecurityException.class)
                         .hasMessageContaining(reason);
                 // 아직 만료되지 않은 과거 정상 목록으로 되돌려도 폐기 사실을 지울 수 없습니다.
                 Files.copy(Batch5BinaryTest.list(current), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                Batch5BinaryTest.witness(name, current);
                 assertThatThrownBy(() -> policy.run(job, params)).isInstanceOf(SecurityException.class)
                         .hasMessageContaining("과거 CRL 재전송");
                 Files.delete(live);
@@ -230,6 +239,7 @@ class Batch6Test {
                         .getInt("receipts.sequence")).isEqualTo(2);
             } finally {
                 Files.copy(Batch5BinaryTest.list(name + "-new"), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                Batch5BinaryTest.witness(name, name + "-new");
             }
         }
         var resumed = policy.run(job, params);

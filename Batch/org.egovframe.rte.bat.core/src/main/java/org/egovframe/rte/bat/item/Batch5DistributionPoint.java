@@ -32,6 +32,8 @@ import java.net.ProxySelector;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /** 서명과 발급 경로를 확인한 인증서에서 직접 발급기관의 전체 CRL 주소만 선택합니다. */
@@ -41,9 +43,59 @@ final class Batch5DistributionPoint {
     private Batch5DistributionPoint() {
     }
 
-    static URI location(X509Certificate certificate) {
-        // 인증서 지문과 등록한 CA 경로를 먼저 대조한 뒤에만 호출합니다.
+    record Sources(URI primary, URI witness) { }
+
+    // 발급처가 제공한 한 목록만으로는 더 최근에 발행된 목록의 존재를 알 수 없습니다.
+    static Sources sources(X509Certificate certificate, String source, URI configuredWitness) {
+        URI primary = source != null && source.startsWith("https://") ? URI.create(source) : null;
+        List<URI> points = primary == null || configuredWitness == null ? locations(certificate) : List.of();
+        if (primary == null) {
+            primary = select(points, null);
+        }
+        if (primary == null || primary.getHost() == null) {
+            throw new SecurityException("인증서에 사용할 수 있는 CRL 배포 지점이 없습니다. egovframe.batch5.crl-source 설정이 필요합니다.");
+        }
+        URI witness = configuredWitness == null ? select(points, primary) : configuredWitness;
+        if (witness == null || sameHost(primary, witness)) {
+            throw new SecurityException("발급처와 호스트가 다른 HTTPS CRL 대조처가 필요합니다. egovframe.batch5.crl-witness 설정을 확인하세요.");
+        }
+        return new Sources(primary, httpsReference(witness));
+    }
+
+    private static URI select(List<URI> points, URI excluded) {
         URI http = null;
+        for (URI point : points) {
+            if (excluded != null && sameHost(excluded, point)) {
+                continue;
+            }
+            if ("https".equalsIgnoreCase(point.getScheme())) {
+                return point;
+            }
+            if (http == null) {
+                http = point;
+            }
+        }
+        return http;
+    }
+
+    private static boolean sameHost(URI first, URI second) {
+        String host = first.getHost();
+        if (host.endsWith(".")) {
+            host = host.substring(0, host.length() - 1);
+        }
+        if (host.startsWith("[") && second.getHost().startsWith("[")) {
+            try {
+                return InetAddress.getByName(host).equals(InetAddress.getByName(second.getHost()));
+            } catch (UnknownHostException invalid) {
+                throw new SecurityException("CRL 배포 지점의 IP 주소가 올바르지 않습니다.", invalid);
+            }
+        }
+        return host.equalsIgnoreCase(second.getHost());
+    }
+
+    private static List<URI> locations(X509Certificate certificate) {
+        // 인증서 지문과 등록한 CA 경로를 먼저 대조한 뒤에만 호출합니다.
+        var locations = new ArrayList<URI>();
         byte[] extension = certificate.getExtensionValue(Extension.cRLDistributionPoints.getId());
         if (extension != null) {
             var points = CRLDistPoint.getInstance(ASN1OctetString.getInstance(extension).getOctets());
@@ -57,21 +109,13 @@ final class Batch5DistributionPoint {
                     if (entry.getTagNo() == GeneralName.uniformResourceIdentifier) {
                         URI uri = URI.create(ASN1IA5String.getInstance(entry.getName()).getString());
                         if (eligible(uri)) {
-                            if ("https".equalsIgnoreCase(uri.getScheme())) {
-                                return uri;
-                            }
-                            if (http == null) {
-                                http = uri;
-                            }
+                            locations.add(uri);
                         }
                     }
                 }
             }
         }
-        if (http != null) {
-            return http;
-        }
-        throw new SecurityException("인증서에 사용할 수 있는 CRL 배포 지점이 없습니다. egovframe.batch5.crl-source 설정이 필요합니다.");
+        return locations;
     }
 
     static boolean eligible(URI uri) {

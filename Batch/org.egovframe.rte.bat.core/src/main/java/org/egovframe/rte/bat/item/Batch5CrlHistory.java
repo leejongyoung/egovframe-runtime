@@ -66,11 +66,14 @@ final class Batch5CrlHistory implements AutoCloseable {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
     }
 
-    void observe(X509Certificate issuer, X509CRL crl, InitialCheck check) throws GeneralSecurityException, IOException {
+    private static String scope(X509Certificate issuer) throws GeneralSecurityException {
         // 분할 목록은 이미 거부했습니다. 주소·설정 이름·CA 인증서 갱신으로 이력이 분리되지 않게 합니다.
         var key = MessageDigest.getInstance("SHA-256");
         key.update(issuer.getSubjectX500Principal().getEncoded());
-        String scope = HexFormat.of().formatHex(key.digest(issuer.getPublicKey().getEncoded()));
+        return HexFormat.of().formatHex(key.digest(issuer.getPublicKey().getEncoded()));
+    }
+
+    private static Revision revision(X509CRL crl) throws GeneralSecurityException {
         byte[] extension = crl.getExtensionValue(Extension.cRLNumber.getId());
         BigInteger number = UNNUMBERED;
         if (extension != null) {
@@ -79,7 +82,12 @@ final class Batch5CrlHistory implements AutoCloseable {
                 throw new SecurityException("CRL 번호가 올바르지 않습니다.");
             }
         }
-        var revision = new Revision(crl.getThisUpdate().getTime(), number, hash(crl.getTBSCertList()));
+        return new Revision(crl.getThisUpdate().getTime(), number, hash(crl.getTBSCertList()));
+    }
+
+    void observe(X509Certificate issuer, X509CRL crl, InitialCheck check) throws GeneralSecurityException, IOException {
+        String scope = scope(issuer);
+        var revision = revision(crl);
         // 서명·유효기간만으로는 아직 본 적 없는 CRL의 최신성을 판단할 수 없습니다.
         if (Files.notExists(directory.resolve(scope), LinkOption.NOFOLLOW_LINKS)) {
             X509CRL current = check.current(crl);
@@ -95,6 +103,25 @@ final class Batch5CrlHistory implements AutoCloseable {
                 observed.put(scope, revision);
             }
         }
+    }
+
+    void corroborate(X509Certificate issuer, X509CRL witness) throws GeneralSecurityException {
+        String scope = scope(issuer);
+        var primary = observed.get(scope);
+        var other = revision(witness);
+        if (primary.equals(other)) {
+            return;
+        }
+        if (other.newerThan(primary)) {
+            // 다음 요청에서 두 지점이 모두 과거 버전을 반환해도 방금 확인한 최신 발행 기준을 유지합니다.
+            observed.put(scope, other);
+            confirmed.put(scope, other);
+            throw new SecurityException("과거 CRL 재전송: 발급처의 CRL이 대조처보다 오래됐습니다.");
+        }
+        if (primary.newerThan(other)) {
+            throw new SecurityException("과거 CRL 재전송: 대조처의 CRL이 발급처보다 오래됐습니다.");
+        }
+        throw new SecurityException("과거 CRL 재전송 또는 발급처와 대조처의 발행 정보 충돌입니다.");
     }
 
     // 폐기로 실행을 거부해도 관찰한 최신 기준은 남깁니다. 통신과 PKIX 검증 중에는 잠그지 않습니다.
