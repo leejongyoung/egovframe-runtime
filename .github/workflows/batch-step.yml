@@ -1,0 +1,32 @@
+name: Parallel Step regression
+on:
+  push:
+    branches: [verify/batch-step-jdks]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-26-intel]
+        java: [17, 21, 25]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - name: Run parallel Steps five times in separate JVMs
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in 1 2 3 4 5; do
+            echo "Trial $i"
+            mvn -B -ntp -s .github/maven-settings.xml -pl :egovframe-rte-bat-core -am \
+              -Dtest=EgovParallelStepFunctionalTests -Dsurefire.failIfNoSpecifiedTests=false verify
+            grep -E '<testsuite .*tests="1" .*errors="0" .*skipped="0" .*failures="0"' \
+              Batch/org.egovframe.rte.bat.core/target/surefire-reports/TEST-org.egovframe.rte.bat.sample.example.test.EgovParallelStepFunctionalTests.xml
+          done
