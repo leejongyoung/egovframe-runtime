@@ -75,6 +75,7 @@
                     <testIncludes>
                         <testInclude>probe/jpa/Database.java</testInclude>
                         <testInclude>probe/jpa/MigrationIT.java</testInclude>
+                        <testInclude>probe/jpa/LiveStore.java</testInclude>
                         <testInclude>**/psl/data/jpa/entity/*.java</testInclude>
                         <testInclude>**/psl/data/jpa/repository/*.java</testInclude>
                         <testInclude>**/psl/data/jpa/crud/Employee.java</testInclude>

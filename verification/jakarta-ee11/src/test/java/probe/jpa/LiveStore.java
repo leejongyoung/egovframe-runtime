@@ -1,0 +1,128 @@
+package probe.jpa;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
+import org.egovframe.rte.psl.data.jpa.crud.Employee;
+import org.egovframe.rte.psl.data.jpa.crud.EmployeeRepository;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.orm.jpa.JpaTransactionManager;
+import org.springframework.orm.jpa.SharedEntityManagerCreator;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+/** Loopback-only test process. The runner starts it with each tested Spring classpath. */
+public final class LiveStore {
+    private final Map<Database, Store> stores = new EnumMap<>(Database.class);
+    private final Set<String> pending = ConcurrentHashMap.newKeySet();
+    private final CountDownLatch drain = new CountDownLatch(1);
+    private final CountDownLatch crash = new CountDownLatch(1);
+
+    private record Store(EmployeeRepository employees, EntityManager manager, TransactionTemplate transactions) {
+        Employee lookup(String key) {
+            var rows = manager.createQuery("select e from Employee e where e.name = :key", Employee.class)
+                    .setParameter("key", key).getResultList();
+            if (rows.size() > 1) {
+                throw new IllegalStateException("Duplicate operation: " + key);
+            }
+            return rows.isEmpty() ? null : rows.get(0);
+        }
+    }
+
+    private LiveStore(String actor) {
+        for (Database db : Database.values()) {
+            var context = new AnnotationConfigApplicationContext();
+            context.registerBean(MigrationIT.JpaConfig.class, () -> new MigrationIT.JpaConfig(db, actor, false));
+            context.refresh();
+            context.registerShutdownHook();
+            var employees = context.getBean(EmployeeRepository.class);
+            employees.count();
+            stores.put(db, new Store(employees,
+                    SharedEntityManagerCreator.createSharedEntityManager(context.getBean(EntityManagerFactory.class)),
+                    new TransactionTemplate(context.getBean(JpaTransactionManager.class))));
+        }
+    }
+
+    private void hold(String path, CountDownLatch gate) {
+        pending.add(path);
+        try {
+            if (!gate.await(120, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Fault injection timed out: " + path);
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(interrupted);
+        } finally {
+            pending.remove(path);
+        }
+    }
+
+    private void handle(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            String path = exchange.getRequestURI().getPath();
+            if (path.equals("/pending")) {
+                reply(exchange, 200, String.join("\n", pending));
+                return;
+            }
+            if (path.equals("/release")) {
+                drain.countDown();
+                reply(exchange, 200, "released");
+                return;
+            }
+            String[] parts = path.split("/");
+            Store store = stores.get(Database.valueOf(parts[1]));
+            String key = parts[2];
+            String gate = exchange.getRequestURI().getQuery();
+            Employee row = store.transactions.execute(status -> {
+                Employee existing = store.lookup(key);
+                // A single writer retries an uncertain operation only after its predecessor has exited.
+                if (existing != null || exchange.getRequestMethod().equals("GET")) {
+                    return existing;
+                }
+                Employee saved = store.employees.saveAndFlush(new Employee(key, "연속성"));
+                if ("drain".equals(gate)) {
+                    hold(path, drain);
+                } else if ("before".equals(gate)) {
+                    hold(path, crash);
+                }
+                return saved;
+            });
+            if ("after".equals(gate)) {
+                hold(path, crash);
+            }
+            if (row == null) {
+                reply(exchange, 404, "missing");
+            } else {
+                reply(exchange, 200, row.getId() + ":" + row.getName() + ":" + row.getCreatedBy());
+            }
+        }
+    }
+
+    private static void reply(HttpExchange exchange, int status, String text) throws IOException {
+        byte[] body = text.getBytes(StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(status, body.length);
+        exchange.getResponseBody().write(body);
+    }
+
+    public static void main(String[] args) throws IOException {
+        var store = new LiveStore(args[0]);
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(Executors.newFixedThreadPool(12));
+        server.createContext("/", store::handle);
+        server.start();
+        Files.writeString(Path.of(args[1]), Integer.toString(server.getAddress().getPort()));
+    }
+}

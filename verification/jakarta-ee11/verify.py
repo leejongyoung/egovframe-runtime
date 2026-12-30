@@ -13,6 +13,8 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
+from continuity import verify_continuity
+
 
 ROOT = Path(__file__).resolve().parent
 TARGET = ROOT / 'target'
@@ -21,10 +23,12 @@ TARGET = ROOT / 'target'
 class Database:
     """Run native DB tools inside a disposable container, never against a host DB."""
 
-    def __init__(self, engine, container, password):
+    def __init__(self, engine, container, password, port, readiness):
         self.engine = engine
         self.container = container
         self.password = password
+        self.port = port
+        self.readiness = readiness
         if engine == 'postgres':
             self.client = ['psql', '-X', '-qAt', '-P', 'null=<NULL>', '-v', 'ON_ERROR_STOP=1', '-U', 'probe', 'jakarta_probe']
             self.dump = ['pg_dump', '-U', 'probe', '--clean', '--if-exists', '--no-owner',
@@ -34,6 +38,18 @@ class Database:
             self.client = [engine, '--batch', '--skip-column-names', *common]
             dump = ['mysqldump', '--no-tablespaces', '--set-gtid-purged=OFF'] if engine == 'mysql' else ['mariadb-dump']
             self.dump = [*dump, '--single-transaction', '--add-drop-table', *common]
+
+    def connect(self, env):
+        deadline = time.monotonic() + 90
+        while subprocess.run(self.readiness, env=dict(os.environ, MYSQL_PWD=self.password),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(self.engine)
+            time.sleep(0.5)
+        address = subprocess.check_output(['docker', 'port', self.container, f'{self.port}/tcp'], text=True).strip()
+        key = 'JAKARTA_' + ('POSTGRESQL' if self.engine == 'postgres' else self.engine.upper())
+        env[key + '_PORT'] = address.rsplit(':', 1)[1]
+        env[key + '_PASSWORD'] = self.password
 
     def run(self, command, data=None):
         variable = 'PGPASSWORD' if self.engine == 'postgres' else 'MYSQL_PWD'
@@ -59,7 +75,6 @@ class Database:
 def databases():
     # Publish only loopback ports; never pass a caller-supplied JDBC URL to Hibernate.
     env = os.environ.copy()
-    checks = []
     instances = {}
     with ExitStack() as containers:
         for image in ('postgres:17.6-alpine', 'mysql:8.0.46', 'mariadb:11.4.14'):
@@ -82,23 +97,14 @@ def databases():
                 ready = [engine, '-h', '127.0.0.1', '-u', 'probe', 'jakarta_probe', '-e', 'SELECT 1']
             flags = [item for key in settings for item in ('-e', key)]
             container = subprocess.check_output([
-                'docker', 'run', '--rm', '-d', '-p', f'127.0.0.1::{port}', *flags, image, *args],
+                'docker', 'run', '-d', '-p', f'127.0.0.1::{port}', *flags, image, *args],
                 env={**os.environ, **settings}, text=True).strip()
-            containers.callback(subprocess.run, ['docker', 'rm', '-f', container], check=True)
-            address = subprocess.check_output(['docker', 'port', container, f'{port}/tcp'], text=True).strip()
-            key = 'JAKARTA_' + ('POSTGRESQL' if engine == 'postgres' else prefix)
-            env[key + '_PORT'] = address.rsplit(':', 1)[1]
-            env[key + '_PASSWORD'] = password
-            checks.append((image, ['docker', 'exec', *options, container, *ready], password))
-            instances[engine] = Database(engine, container, password)
+            containers.callback(subprocess.run, ['docker', 'rm', '-fv', container], check=True)
+            readiness = ['docker', 'exec', *options, container, *ready]
+            instances[engine] = Database(engine, container, password, port, readiness)
 
-        for image, command, password in checks:
-            deadline = time.monotonic() + 90
-            while subprocess.run(command, env=dict(os.environ, MYSQL_PWD=password),
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(image)
-                time.sleep(0.5)
+        for db in instances.values():
+            db.connect(env)
         yield env, instances
 
 
@@ -133,6 +139,7 @@ def package(maven, java17):
         for name, db in restored.items():
             db.restore(cutover[name])
         legacy('resume', env, java17)
+        verify_continuity(ROOT, env, restored)
 
     for phase in ('seed', 'recover', 'resume'):
         folder = f'{phase}-reports'
