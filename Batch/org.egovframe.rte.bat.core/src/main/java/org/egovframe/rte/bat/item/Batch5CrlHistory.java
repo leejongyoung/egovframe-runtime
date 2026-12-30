@@ -105,10 +105,11 @@ final class Batch5CrlHistory implements AutoCloseable {
         }
     }
 
-    void corroborate(X509Certificate issuer, X509CRL witness) throws GeneralSecurityException {
+    void corroborate(X509Certificate issuer, X509CRL reference, String source, String origin)
+            throws GeneralSecurityException {
         String scope = scope(issuer);
         var primary = observed.get(scope);
-        var other = revision(witness);
+        var other = revision(reference);
         if (primary.equals(other)) {
             return;
         }
@@ -116,12 +117,12 @@ final class Batch5CrlHistory implements AutoCloseable {
             // 다음 요청에서 두 지점이 모두 과거 버전을 반환해도 방금 확인한 최신 발행 기준을 유지합니다.
             observed.put(scope, other);
             confirmed.put(scope, other);
-            throw new SecurityException("과거 CRL 재전송: 발급처의 CRL이 대조처보다 오래됐습니다.");
+            throw new SecurityException("과거 CRL 재전송: " + source + "의 CRL이 " + origin + "보다 오래됐습니다.");
         }
         if (primary.newerThan(other)) {
-            throw new SecurityException("과거 CRL 재전송: 대조처의 CRL이 발급처보다 오래됐습니다.");
+            throw new SecurityException("과거 CRL 재전송: " + origin + "의 CRL이 " + source + "보다 오래됐습니다.");
         }
-        throw new SecurityException("과거 CRL 재전송 또는 발급처와 대조처의 발행 정보 충돌입니다.");
+        throw new SecurityException("과거 CRL 재전송 또는 " + source + " 및 " + origin + "의 발행 정보 충돌입니다.");
     }
 
     // 폐기로 실행을 거부해도 관찰한 최신 기준은 남깁니다. 통신과 PKIX 검증 중에는 잠그지 않습니다.

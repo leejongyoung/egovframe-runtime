@@ -141,7 +141,7 @@ jar --update --file baseline/target/partial.jar -C baseline/target/test-classes 
 rm "$keys/test.p12"
 # 배포 지점의 TLS 인증서와 공개 신뢰 저장소는 인수 테스트 JVM에서만 사용합니다.
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 \
-    -subj /CN=crl.batch.test -addext subjectAltName=DNS:crl.batch.test,DNS:pki.batch.internal,DNS:crl.batch.local,IP:10.23.45.67,DNS:witness.batch.test \
+    -subj /CN=crl.batch.test -addext subjectAltName=DNS:crl.batch.test,DNS:pki.batch.internal,DNS:crl.batch.local,IP:10.23.45.67,DNS:witness.batch.test,DNS:ledger.batch.test \
     -addext extendedKeyUsage=serverAuth \
     -keyout "$keys/tls.key" -out "$keys/tls.crt"
 keytool -importcert -noprompt -alias crl-test -file "$keys/tls.crt" -storetype JKS \
@@ -156,11 +156,17 @@ mkdir "$target/authority"
 cp "$target/live/"{issuer,other,bridge}.crl "$target/authority/"
 mkdir "$target/witness"
 cp "$target/live/"*.crl "$target/witness/"
+# 발행 원장은 양쪽 배포처와 별도 상태를 유지하며, CA 키나 TLS 키로 요청 증명을 만들지 않습니다.
+mkdir "$target/ledger"
+cp "$target/live/"{issuer,foreign,bridge,root}.crl "$target/ledger/"
+openssl genpkey -algorithm Ed25519 -out "$keys/ledger.key"
+ledger_key=$(openssl pkey -in "$keys/ledger.key" -pubout -outform DER | openssl base64 -A)
 chmod a-w "$customer"
 shasum -a 256 "$customer" > "$keys/original.sha"
 mvn -B -ntp -f baseline/pom.xml surefire:test
 python3 crl_fixture.py "$keys" "$target/live" mvn -B -ntp -V -fae -f ../pom.xml -Dboot.version="$1" \
     -Degovframe.batch5.trusted-signers="$trusted" \
+    -Degovframe.batch5.crl-ledger=https://ledger.batch.test/latest/ -Degovframe.batch5.crl-ledger-key="$ledger_key" \
     -Degovframe.batch5.crl-issuer="$target/issuer.cer" -Degovframe.batch5.crl-issuer.partner="$target/foreign.cer" \
     -Degovframe.batch5.crl-issuer.bridge="$target/bridge.cer" -Degovframe.batch5.crl-issuer.root="$target/root.cer" \
     -Dspring.framework.version="$framework" -Dspring.batch.version="$batch" \

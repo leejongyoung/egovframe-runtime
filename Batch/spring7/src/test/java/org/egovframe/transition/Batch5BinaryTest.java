@@ -38,6 +38,7 @@ class Batch5BinaryTest {
     private static final String ISSUER = "egovframe.batch5.crl-issuer";
     static final String HISTORY = "egovframe.batch5.crl-state-dir";
     private static final String WITNESS = "egovframe.batch5.crl-witness";
+    private static final String LEDGER = "egovframe.batch5.crl-ledger";
     static final String PARTNER_CRL = CRL + ".partner";
     private static final String PARTNER_ISSUER = ISSUER + ".partner";
     private static final Path BASELINE = Path.of("baseline", "target", "test-classes");
@@ -170,6 +171,14 @@ class Batch5BinaryTest {
         Files.copy(list(version), witness(name), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     }
 
+    private static Path ledger(String file) {
+        return BASELINE.resolveSibling("ledger").resolve(file);
+    }
+
+    static void commitList(String name, String version) throws IOException {
+        Files.copy(list(version), ledger(name + ".crl"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    }
+
     @BeforeEach
     void isolateHistory(@TempDir Path directory) {
         previousHistory = System.setProperty(HISTORY, directory.resolve("history").toString());
@@ -221,6 +230,7 @@ class Batch5BinaryTest {
         Path single = BASELINE.resolveSibling("single.jar");
         publish("issuer", "number-10");
         witness("issuer", "number-10");
+        commitList("issuer", "number-10");
         String original = System.setProperty(CRL, list("number-10").toString());
         try (var loader = processorLoader(single); var context = new GenericApplicationContext()) {
             context.setClassLoader(loader);
@@ -228,19 +238,23 @@ class Batch5BinaryTest {
             ItemProcessor<String, String> processor = context.getBean("labels", ItemProcessor.class);
             System.setProperty(CRL, list("number-11").toString());
             witness("issuer", "number-11");
+            commitList("issuer", "number-11");
             assertThat(processor.process(" 서울 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:서울");
             for (String name : new String[] {"number-10", "number-lower", "number-conflict", "number-older", "issuer-new"}) {
                 System.setProperty(CRL, list(name).toString());
                 witness("issuer", name);
+                commitList("issuer", name);
                 rejectBeforeOutput(dir, single, SecurityException.class, "과거 CRL 재전송");
             }
             System.setProperty(CRL, list("number-12").toString());
             witness("issuer", "number-12");
+            commitList("issuer", "number-12");
             assertThat(processor.process(" 부산 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:부산");
         } finally {
             System.setProperty(CRL, original);
             publish("issuer", "current");
             witness("issuer", "current");
+            commitList("issuer", "current");
         }
     }
 
@@ -280,6 +294,7 @@ class Batch5BinaryTest {
             rejectBeforeOutput(dir, single, SecurityException.class, "유효한 CRL이 아닙니다");
             publish("issuer", "issuer-new");
             witness("issuer", "issuer-new");
+            commitList("issuer", "issuer-new");
             Files.copy(list("issuer-new"), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             try (var loader = processorLoader(single); var context = new GenericApplicationContext()) {
                 context.setClassLoader(loader);
@@ -289,6 +304,7 @@ class Batch5BinaryTest {
                 assertThat(processor.process(" 서울 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:서울");
                 Files.copy(list("current"), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 witness("issuer", "current");
+                commitList("issuer", "current");
                 assertThatThrownBy(() -> processor.process(" 부산 ")).isInstanceOf(SecurityException.class)
                         .hasMessageContaining("과거 CRL 재전송");
             }
@@ -296,6 +312,7 @@ class Batch5BinaryTest {
             System.setProperty(CRL, local);
             publish("issuer", "current");
             witness("issuer", "current");
+            commitList("issuer", "current");
             Files.copy(list("current"), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
     }
@@ -313,6 +330,7 @@ class Batch5BinaryTest {
             publish("issuer", "issuer-new");
             rejectBeforeOutput(dir, jar, SecurityException.class, "대조처의 CRL이 발급처보다 오래됐습니다");
             witness("issuer", "issuer-new");
+            commitList("issuer", "issuer-new");
             try (var loader = processorLoader(jar); var context = new GenericApplicationContext()) {
                 context.setClassLoader(loader);
                 load(context, LABEL);
@@ -323,6 +341,7 @@ class Batch5BinaryTest {
             System.setProperty(CRL, local);
             publish("issuer", "current");
             witness("issuer", "current");
+            commitList("issuer", "current");
         }
     }
 
@@ -369,6 +388,89 @@ class Batch5BinaryTest {
         } finally {
             Files.deleteIfExists(aged);
             witness("issuer", "current");
+        }
+    }
+
+    @Test
+    void rejectMatchingOldPublicationsOnFirstUseAndKeepCommittedRevision(@TempDir Path dir) throws Exception {
+        Path jar = BASELINE.resolveSibling("single.jar");
+        try {
+            // 같은 발행 시각이라도 원장에는 더 높은 CRL 번호가 확정됐습니다.
+            System.setProperty(CRL, list("number-10").toString());
+            publish("issuer", "number-10");
+            witness("issuer", "number-10");
+            commitList("issuer", "number-11");
+            rejectBeforeOutput(dir, jar, SecurityException.class, "두 배포처의 CRL이 발행 원장보다 오래됐습니다");
+            commitList("issuer", "number-10");
+            rejectBeforeOutput(dir, jar, SecurityException.class, "과거 CRL 재전송");
+            System.setProperty(CRL, list("number-11").toString());
+            witness("issuer", "number-11");
+            rejectBeforeOutput(dir, jar, SecurityException.class, "발행 원장의 CRL이 두 배포처보다 오래됐습니다");
+            commitList("issuer", "number-conflict");
+            rejectBeforeOutput(dir, jar, SecurityException.class, "발행 정보 충돌");
+        } finally {
+            System.setProperty(CRL, list("current").toString());
+            publish("issuer", "current");
+            witness("issuer", "current");
+            commitList("issuer", "current");
+        }
+    }
+
+    @Test
+    void rejectReplayedMissingAndSubstitutedLedgerProofs(@TempDir Path dir) throws Exception {
+        Path jar = BASELINE.resolveSibling("single.jar");
+        try (var loader = processorLoader(jar); var context = new GenericApplicationContext()) {
+            context.setClassLoader(loader);
+            load(context, LABEL);
+            for (String mode : new String[] {"replay", "unsigned", "substitute", "aged"}) {
+                Path marker = ledger("issuer." + mode);
+                try {
+                    if ("substitute".equals(mode)) {
+                        Files.copy(list("issuer-new"), marker);
+                    } else {
+                        Files.createFile(marker);
+                    }
+                    if ("aged".equals(mode)) {
+                        rejectBeforeOutput(dir, jar, IOException.class, "캐시된 CRL");
+                    } else {
+                        rejectBeforeOutput(dir, jar, SecurityException.class, "이번 요청에 대한 발행 원장 증명");
+                    }
+                } finally {
+                    Files.deleteIfExists(marker);
+                }
+            }
+            commitList("issuer", "foreign");
+            rejectBeforeOutput(dir, jar, java.security.SignatureException.class, "폐기 여부를 확인할 수 없습니다");
+            commitList("issuer", "stale");
+            rejectBeforeOutput(dir, jar, SecurityException.class, "유효한 CRL이 아닙니다");
+            Files.delete(ledger("issuer.crl"));
+            rejectBeforeOutput(dir, jar, IOException.class, "HTTP 503");
+        } finally {
+            commitList("issuer", "current");
+        }
+    }
+
+    @Test
+    void requireIndependentLedgerAndPinnedKey(@TempDir Path dir) throws Exception {
+        Path jar = BASELINE.resolveSibling("single.jar");
+        String url = System.clearProperty(LEDGER);
+        String key = System.getProperty(LEDGER + "-key");
+        try {
+            rejectBeforeOutput(dir, jar, SecurityException.class, LEDGER);
+            for (String invalid : new String[] {"http://ledger.batch.test/latest/", "https://CRL.batch.test/",
+                    "https://witness.batch.test/", "https://ledger.batch.test/latest/?x", "https://localhost/"}) {
+                System.setProperty(LEDGER, invalid);
+                rejectBeforeOutput(dir, jar, SecurityException.class, LEDGER);
+            }
+            System.setProperty(LEDGER, url);
+            System.clearProperty(LEDGER + "-key");
+            rejectBeforeOutput(dir, jar, SecurityException.class, LEDGER + "-key");
+            System.setProperty(LEDGER + "-key", java.util.Base64.getEncoder().encodeToString(
+                    java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair().getPublic().getEncoded()));
+            rejectBeforeOutput(dir, jar, SecurityException.class, "이번 요청에 대한 발행 원장 증명");
+        } finally {
+            System.setProperty(LEDGER, url);
+            System.setProperty(LEDGER + "-key", key);
         }
     }
 
@@ -663,6 +765,7 @@ class Batch5BinaryTest {
             Files.copy(list("other"), source, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             witness("issuer", "other");
             witness("other", "other");
+            commitList("issuer", "other");
             assertThatThrownBy(() -> processor.process(" 인천 ")).isInstanceOf(SecurityException.class)
                     .hasMessageContaining("폐기된 인증서");
             Files.delete(source);
@@ -673,6 +776,7 @@ class Batch5BinaryTest {
             System.setProperty(TRUSTED, trusted);
             witness("issuer", "current");
             witness("other", "current");
+            commitList("issuer", "current");
         }
     }
 

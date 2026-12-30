@@ -1,11 +1,15 @@
 """Serve only the signed test certificates' HTTP(S) origins. Never forward traffic."""
 
+import base64
+import hashlib
 import http.server
 import os
 from pathlib import Path
+import re
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 from urllib.parse import urlsplit
 
@@ -16,13 +20,28 @@ class Lists(http.server.BaseHTTPRequestHandler):
 
     def do_CONNECT(self):
         if self.path not in ('crl.batch.test:443', 'pki.batch.internal:443', '10.23.45.67:443',
-                             'crl.batch.local:443', 'witness.batch.test:443'):
+                             'crl.batch.local:443', 'witness.batch.test:443', 'ledger.batch.test:443'):
             self.send_error(403)
             return
         self.send_response_only(200, 'Connection established')
         self.end_headers()
         with self.server.tls.wrap_socket(self.connection, server_side=True) as stream:
             Lists(stream, self.client_address, self.server)
+
+    def proof(self, path, nonce, data):
+        saved = path.with_suffix('.proof')
+        if path.with_suffix('.replay').exists():
+            return saved.read_text()
+        ca = Path(self.path).stem
+        message = f'egovframe-batch-crl-v1\n{ca}\n{nonce}\n{hashlib.sha256(data).hexdigest()}\n'
+        with tempfile.NamedTemporaryFile() as payload:
+            payload.write(message.encode('ascii'))
+            payload.flush()
+            signature = subprocess.check_output(['openssl', 'pkeyutl', '-sign', '-rawin', '-inkey',
+                                                 self.server.ledger_key, '-in', payload.name])
+        proof = base64.b64encode(signature).decode('ascii')
+        saved.write_text(proof)
+        return proof
 
     def do_GET(self):
         if any(header in self.headers for header in ('Authorization', 'Cookie', 'Proxy-Authorization')):
@@ -43,8 +62,21 @@ class Lists(http.server.BaseHTTPRequestHandler):
         except FileNotFoundError:
             self.send_error(503)
             return
+        path = self.server.paths[url]
+        proof = None
+        if url.startswith('https://ledger.batch.test/'):
+            nonce = self.headers.get('Batch-CRL-Nonce', '')
+            if not re.fullmatch('[a-f0-9]{64}', nonce):
+                self.send_error(400)
+                return
+            if not path.with_suffix('.unsigned').exists():
+                proof = self.proof(path, nonce, data)
+            if path.with_suffix('.substitute').exists():
+                data = path.with_suffix('.substitute').read_bytes()
         self.send_response(200)
-        if self.server.paths[url].with_suffix('.aged').exists():
+        if proof:
+            self.send_header('Batch-CRL-Proof', proof)
+        if path.with_suffix('.aged').exists():
             self.send_header('Age', '60')
         self.send_header('Content-Type', 'application/pkix-crl')
         self.send_header('Content-Length', str(len(data)))
@@ -67,6 +99,10 @@ def serve(keys, live, command):
             server.paths['https://witness.batch.test/' + path.name] = live.parent / 'witness' / path.name
             if url.startswith('http://'):
                 server.paths['https://' + url[7:]] = live.parent / 'authority' / path.name
+        server.ledger_key = keys / 'ledger.key'
+        for name in ('issuer', 'foreign', 'bridge', 'root'):
+            ca = hashlib.sha256((live.parent / (name + '.cer')).read_bytes()).hexdigest()
+            server.paths['https://ledger.batch.test/latest/' + ca + '.crl'] = live.parent / 'ledger' / (name + '.crl')
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             return subprocess.call(command, env=dict(os.environ, EGOV_TEST_CRL_PORT=str(server.server_port),

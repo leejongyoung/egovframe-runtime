@@ -191,10 +191,11 @@ public final class Batch5Revocation {
                 chains.add(chain(signer, authorities));
             }
             var lists = new HashMap<ListKey, X509CRL>();
+            var ledger = new Batch5CrlLedger();
             long expiresAt = Long.MAX_VALUE;
             try (var history = new Batch5CrlHistory()) {
                 for (var chain : chains) {
-                    expiresAt = Math.min(expiresAt, verifyChain(factory, chain, lists, history));
+                    expiresAt = Math.min(expiresAt, verifyChain(factory, chain, lists, history, ledger));
                 }
             }
             if (expiresAt <= System.currentTimeMillis()) {
@@ -242,7 +243,7 @@ public final class Batch5Revocation {
     }
 
     private static long verifyChain(CertificateFactory factory, Chain chain, Map<ListKey, X509CRL> lists,
-                                    Batch5CrlHistory history) throws IOException, GeneralSecurityException {
+                                    Batch5CrlHistory history, Batch5CrlLedger ledger) throws IOException, GeneralSecurityException {
         var pathLists = new ArrayList<X509CRL>(chain.path().size());
         long expiresAt = Long.MAX_VALUE;
         for (int i = 0; i < chain.path().size(); i++) {
@@ -260,10 +261,13 @@ public final class Batch5Revocation {
                 throw new SecurityException(i == 0 ? "폐기된 인증서로 서명된 Batch 5 사용자 JAR입니다."
                         : "폐기된 중간 인증기관이 포함된 Batch 5 사용자 JAR입니다.");
             }
-            // 기존 이력이 있어도 매 검증마다 서로 다른 두 호스트의 서명 대상이 일치해야 승인합니다.
             if (first) {
-                var witness = validateList(factory, authority.issuer(), Batch5DistributionPoint.download(sources.witness()));
-                history.corroborate(authority.issuer(), witness);
+                var issuer = authority.issuer();
+                var witness = validateList(factory, issuer, Batch5DistributionPoint.download(sources.witness()));
+                history.corroborate(issuer, witness, "발급처", "대조처");
+                // 두 배포처가 같은 과거 목록을 반환할 수 있으므로 발행 원장도 매번 확인합니다.
+                var committed = validateList(factory, issuer, ledger.latest(issuer, sources));
+                history.corroborate(issuer, committed, "두 배포처", "발행 원장");
                 lists.put(key, crl);
             }
             pathLists.add(crl);

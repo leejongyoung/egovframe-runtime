@@ -78,7 +78,7 @@ final class Batch5DistributionPoint {
         return http;
     }
 
-    private static boolean sameHost(URI first, URI second) {
+    static boolean sameHost(URI first, URI second) {
         String host = first.getHost();
         if (host.endsWith(".")) {
             host = host.substring(0, host.length() - 1);
@@ -198,6 +198,12 @@ final class Batch5DistributionPoint {
     }
 
     static byte[] download(URI uri) throws IOException {
+        return download(uri, null).body();
+    }
+
+    record Response(byte[] body, String proof) { }
+
+    static Response download(URI uri, String nonce) throws IOException {
         var connection = ConnectionConfig.custom().setConnectTimeout(Timeout.ofSeconds(3))
                 .setSocketTimeout(Timeout.ofSeconds(5)).build();
         var manager = PoolingHttpClientConnectionManagerBuilder.create().setDefaultConnectionConfig(connection)
@@ -209,6 +215,9 @@ final class Batch5DistributionPoint {
                 .disableCookieManagement().disableAuthCaching().build()) {
             var get = new HttpGet(uri);
             get.setHeader("Cache-Control", REVALIDATE);
+            if (nonce != null) {
+                get.setHeader("Batch-CRL-Nonce", nonce);
+            }
             return client.execute(get, response -> {
                 if (response.getCode() != 200 || response.getEntity() == null) {
                     get.cancel();
@@ -219,7 +228,9 @@ final class Batch5DistributionPoint {
                         var age = response.getHeader("Age");
                         checkAge(age == null ? null : age.getValue());
                     }
-                    return Batch5Revocation.read(response.getEntity().getContent());
+                    var proof = nonce == null ? null : response.getHeader("Batch-CRL-Proof");
+                    return new Response(Batch5Revocation.read(response.getEntity().getContent()),
+                            proof == null ? null : proof.getValue());
                 } catch (IOException | SecurityException invalid) {
                     // 크기 초과 등의 실패 후 나머지 본문을 끝까지 읽지 않습니다.
                     get.cancel();
