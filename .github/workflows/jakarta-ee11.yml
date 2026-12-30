@@ -8,9 +8,40 @@ permissions:
   contents: read
 
 jobs:
+  receive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        java: [17, 21, 25]
+        boot: ['4.1.4', '4.2.1']
+    env:
+      CHANNEL: log-${{ matrix.boot }}-jdk${{ matrix.java }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Prepare log transport
+        run: |
+          npm install --prefix "$RUNNER_TEMP/shipment" --ignore-scripts --no-audit --no-fund @actions/artifact@6.3.1
+          cp verification/jakarta-ee11/relay.mjs "$RUNNER_TEMP/shipment/"
+      - name: Receive and replay live segments
+        uses: actions/github-script@v8
+        with:
+          script: |
+            await exec.exec('python3', ['verification/jakarta-ee11/shipment.py'])
+      - uses: actions/upload-artifact@v6
+        with:
+          name: received-${{ matrix.boot }}-jdk${{ matrix.java }}
+          path: incoming-log/receipts.json
+          if-no-files-found: error
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    env:
+      CHANNEL: log-${{ matrix.boot }}-jdk${{ matrix.java }}
     strategy:
       fail-fast: false
       matrix:
@@ -29,7 +60,20 @@ jobs:
           java-version: ${{ matrix.java }}
           cache: maven
           cache-dependency-path: verification/jakarta-ee11/pom.xml
-      - run: python3 verification/jakarta-ee11/verify.py '${{ matrix.boot }}'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Prepare log transport
+        run: |
+          npm install --prefix "$RUNNER_TEMP/shipment" --ignore-scripts --no-audit --no-fund @actions/artifact@6.3.1
+          cp verification/jakarta-ee11/relay.mjs "$RUNNER_TEMP/shipment/"
+      - name: Verify and send live segments
+        uses: actions/github-script@v8
+        env:
+          BOOT: ${{ matrix.boot }}
+        with:
+          script: |
+            await exec.exec('python3', ['verification/jakarta-ee11/verify.py', process.env.BOOT])
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -39,6 +83,7 @@ jobs:
             verification/jakarta-ee11/target/cases.txt
             verification/jakarta-ee11/target/continuity.json
             verification/jakarta-ee11/target/promotion.json
+            verification/jakarta-ee11/target/shipping.json
             verification/jakarta-ee11/target/disaster.json
             verification/jakarta-ee11/target/vault/
             verification/jakarta-ee11/target/*.log

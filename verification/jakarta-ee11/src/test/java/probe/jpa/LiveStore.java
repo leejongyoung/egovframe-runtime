@@ -30,6 +30,8 @@ public final class LiveStore {
     private final Set<String> pending = ConcurrentHashMap.newKeySet();
     private final CountDownLatch drain = new CountDownLatch(1);
     private final CountDownLatch crash = new CountDownLatch(1);
+    private final Map<String, CountDownLatch> publishing = new ConcurrentHashMap<>();
+    private final boolean ship = Boolean.parseBoolean(System.getenv("JAKARTA_SHIP_EVENTS"));
 
     private record Store(EmployeeRepository employees, EntityManager manager, TransactionTemplate transactions) {
         Employee lookup(String key) {
@@ -77,6 +79,11 @@ public final class LiveStore {
                 reply(exchange, 200, String.join("\n", pending));
                 return;
             }
+            if (path.equals("/published")) {
+                publishing.values().forEach(CountDownLatch::countDown);
+                reply(exchange, 200, "confirmed");
+                return;
+            }
             if (path.equals("/release")) {
                 drain.countDown();
                 reply(exchange, 200, "released");
@@ -97,6 +104,10 @@ public final class LiveStore {
                     store.employees.softDeleteById(5);
                 }
                 Employee saved = store.employees.saveAndFlush(new Employee(key, "연속성"));
+                if (ship) {
+                    store.manager.createNativeQuery("insert into probe_outbox select * from crud_employee where id = ?1")
+                            .setParameter(1, saved.getId()).executeUpdate();
+                }
                 if ("drain".equals(gate)) {
                     hold(path, drain);
                 } else if ("before".equals(gate)) {
@@ -104,7 +115,15 @@ public final class LiveStore {
                 }
                 return saved;
             });
-            if ("after".equals(gate)) {
+            if ("publish".equals(gate)) {
+                CountDownLatch receipt = new CountDownLatch(1);
+                publishing.put(path, receipt);
+                try {
+                    hold(path, receipt);
+                } finally {
+                    publishing.remove(path);
+                }
+            } else if ("after".equals(gate)) {
                 hold(path, crash);
             } else if ("durable".equals(gate)) {
                 // The external recorder releases the HTTP response only after fsync.

@@ -9,6 +9,7 @@ import subprocess
 import time
 
 from continuity import call, crash, park, require, verify_replay, worker, write
+from shipment import Sender
 
 
 def docker(*args, **kwargs):
@@ -173,7 +174,7 @@ def lose_primary(primary, port, key):
     return receipt
 
 
-def verify_promotion(root, env, primaries):
+def verify_promotion(root, env, primaries, databases):
     network = 'jakarta-' + secrets.token_hex(8)
     result = {}
     promoted_env = env.copy()
@@ -197,17 +198,17 @@ def verify_promotion(root, env, primaries):
 
         keys = {name: 'POSTGRESQL' if name == 'postgres' else name.upper() for name in primaries}
         ledger = {key: {} for key in keys.values()}
-        with ThreadPoolExecutor(max_workers=12) as pool, worker(root, env, 'NEW', 'source') as (process, port), ExitStack() as events:
+        sender = Sender(root, stack, databases, primaries)
+        shipping = dict(env, JAKARTA_SHIP_EVENTS='true')
+        with ThreadPoolExecutor(max_workers=12) as pool, worker(root, shipping, 'NEW', 'source') as (process, port), ExitStack() as events:
             # Subscribe before the first write. Failure injection never calls the promotion routine.
             watchers = {}
             for name, primary in primaries.items():
                 notice = subprocess.Popen(['docker', 'wait', primary.container], stdout=subprocess.PIPE, text=True)
                 events.callback(notice.kill)
                 watchers[name] = pool.submit(monitor, notice, primary, replicas[name], *disks[name])
+            sender.stream(port, ledger, primaries)
             for name, primary in primaries.items():
-                key = keys[name]
-                path = f'/{key}/storage-check'
-                ledger[key][path] = write(port, path, 'NEW')
                 rows = primary.rows()
                 wait_until(name + ' replicated write', lambda: replicas[name].rows() == rows)
                 if name != 'postgres':
@@ -223,6 +224,15 @@ def verify_promotion(root, env, primaries):
             for name, watcher in watchers.items():
                 result[name] = {'promotion_ms': watcher.result(), 'primary_volume_removed': True,
                                 'mode': 'remote_apply' if name == 'postgres' else 'AFTER_SYNC'}
+
+        # The writer and primary are gone. No external record exists for the last
+        # two commits. Only the promoted replica's transactional outbox can fill the gap.
+        require(len(sender.confirmed) == 3, 'Unexpected pre-crash log position')
+        sender.send(replicas, 2)
+        (root / 'target/shipping.json').write_text(json.dumps({
+            'remote': sender.remote, 'segments': sender.confirmed, 'commits_before_loss': 2,
+            'recovered_from_outbox': 2, 'uncommitted_absent': 1,
+        }, indent=2) + '\n')
 
         with worker(root, promoted_env, 'PROMOTED') as (_, port):
             verify_replay(port, ledger, 'storage', 'NEW')

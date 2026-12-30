@@ -156,7 +156,7 @@ def package(maven, java17):
             db.restore(cutover[name])
         legacy('resume', env, java17)
         verify_continuity(ROOT, env, restored)
-        verify_promotion(ROOT, env, restored)
+        verify_promotion(ROOT, env, restored, databases)
 
     with databases(replicated=True) as (env, primaries):
         for name, db in primaries.items():
@@ -233,7 +233,7 @@ def report(mode):
 
 def rebuild(archive, java17):
     folder = 'rebuild-reports'
-    with elect_writer(databases, archive, TARGET / folder) as env:
+    with elect_writer(databases, archive, TARGET / folder, ROOT) as env:
         legacy('rebuild', env, java17)
     shutil.copytree(ROOT / 'legacy/target' / folder, TARGET / folder, dirs_exist_ok=True)
     if len(report('rebuild')) != 3:

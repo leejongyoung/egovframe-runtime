@@ -64,6 +64,8 @@ def gateway(backend):
 def worker(root, env, actor, log_name=None):
     # Reuse the exact JDK and test classpath that verified the corresponding DB mapping.
     reports = root / ('target/migrate-reports' if actor == 'NEW' else 'legacy/target/seed-reports')
+    if actor == 'TAKEOVER':
+        reports = root / 'legacy/target/rebuild-reports'
     suite = ET.parse(reports / 'TEST-probe.jpa.MigrationIT.xml')
     props = {item.get('name'): item.get('value') for item in suite.findall('./properties/property')}
     log = root / 'target' / f'worker-{log_name or actor}.log'
