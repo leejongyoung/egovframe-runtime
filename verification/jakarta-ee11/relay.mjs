@@ -1,5 +1,5 @@
 // The official client scopes all transfers to the current workflow run.
-import { DefaultArtifactClient } from '@actions/artifact'
+import { ArtifactNotFoundError, DefaultArtifactClient } from '@actions/artifact'
 import { basename, dirname } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -11,11 +11,13 @@ if (mode === 'publish') {
 } else if (mode === 'receive') {
   const deadline = Date.now() + (basename(file) === 'segment-0.json' ? 720000 : 80000)
   while (true) {
-    const { artifacts } = await client.listArtifacts()
-    const item = artifacts.find(artifact => artifact.name === name)
-    if (item) {
-      await client.downloadArtifact(item.id, { path: dirname(file) })
+    try {
+      const { artifact } = await client.getArtifact(name)
+      await client.downloadArtifact(artifact.id, { path: dirname(file) })
       break
+    } catch (error) {
+      // The name can be visible before the download service can resolve its ID.
+      if (!(error instanceof ArtifactNotFoundError)) throw error
     }
     if (Date.now() >= deadline) throw new Error(`Missing log delivery: ${name}`)
     await delay(basename(file) === 'segment-0.json' ? 5000 : 1000)
