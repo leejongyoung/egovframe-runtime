@@ -140,7 +140,8 @@ jar --update --file baseline/target/partial.jar -C baseline/target/test-classes 
 rm "$keys/test.p12"
 # 배포 지점의 TLS 인증서와 공개 신뢰 저장소는 인수 테스트 JVM에서만 사용합니다.
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 \
-    -subj /CN=crl.batch.test -addext subjectAltName=DNS:crl.batch.test,DNS:pki.batch.internal -addext extendedKeyUsage=serverAuth \
+    -subj /CN=crl.batch.test -addext subjectAltName=DNS:crl.batch.test,DNS:pki.batch.internal,DNS:crl.batch.local,IP:10.23.45.67 \
+    -addext extendedKeyUsage=serverAuth \
     -keyout "$keys/tls.key" -out "$keys/tls.crt"
 keytool -importcert -noprompt -alias crl-test -file "$keys/tls.crt" -storetype JKS \
     -keystore "$keys/trust.jks" -storepass:env BATCH_TEST_PIN
@@ -149,6 +150,9 @@ mkdir "$target/live"
 cp "$target/current.crl" "$target/live/issuer.crl"
 cp "$target/current.crl" "$target/live/other.crl"
 cp "$target/"{foreign,bridge,root}.crl "$target/live/"
+# HTTP 응답을 과거 버전으로 바꿔도 HTTPS 발급처의 원본은 그대로 유지합니다.
+mkdir "$target/authority"
+cp "$target/live/"{issuer,other,bridge}.crl "$target/authority/"
 chmod a-w "$customer"
 shasum -a 256 "$customer" > "$keys/original.sha"
 mvn -B -ntp -f baseline/pom.xml surefire:test

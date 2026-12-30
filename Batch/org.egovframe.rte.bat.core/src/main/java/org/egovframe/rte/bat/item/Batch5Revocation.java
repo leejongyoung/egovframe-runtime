@@ -200,9 +200,29 @@ public final class Batch5Revocation {
 
     private static X509CRL loadList(CertificateFactory factory, ListKey key)
             throws IOException, GeneralSecurityException {
-        var issuer = key.authority().issuer();
         byte[] encoded = key.distributionPoint() == null ? download(key.authority().source())
                 : Batch5DistributionPoint.download(key.distributionPoint());
+        return validateList(factory, key.authority().issuer(), encoded);
+    }
+
+    private static X509CRL currentList(CertificateFactory factory, ListKey key, X509Certificate certificate,
+                                       X509CRL candidate) throws IOException, GeneralSecurityException {
+        URI point = key.distributionPoint();
+        if (point == null) {
+            if (key.authority().source().startsWith("https://")) {
+                return candidate;
+            }
+            // 로컬 파일도 최초 발행 기준으로 바로 신뢰하지 않습니다.
+            point = Batch5DistributionPoint.location(certificate);
+        } else if ("https".equalsIgnoreCase(point.getScheme())) {
+            return candidate;
+        }
+        URI reference = Batch5DistributionPoint.httpsReference(point);
+        return validateList(factory, key.authority().issuer(), Batch5DistributionPoint.download(reference));
+    }
+
+    private static X509CRL validateList(CertificateFactory factory, X509Certificate issuer, byte[] encoded)
+            throws GeneralSecurityException {
         var crl = (X509CRL) factory.generateCRL(new ByteArrayInputStream(encoded));
         // 델타·분할·간접 CRL은 단독으로 '미폐기'를 입증할 수 없습니다.
         if (!Arrays.equals(encoded, crl.getEncoded()) || !issuer.getSubjectX500Principal().equals(crl.getIssuerX500Principal())
@@ -229,7 +249,7 @@ public final class Batch5Revocation {
             var crl = lists.get(key);
             if (crl == null) {
                 crl = loadList(factory, key);
-                history.observe(authority.issuer(), crl);
+                history.observe(authority.issuer(), crl, candidate -> currentList(factory, key, certificate, candidate));
                 lists.put(key, crl);
             }
             if (crl.isRevoked(certificate)) {
@@ -272,10 +292,12 @@ public final class Batch5Revocation {
         connection.setReadTimeout(5000);
         connection.setInstanceFollowRedirects(false);
         connection.setUseCaches(false);
+        connection.setRequestProperty("Cache-Control", Batch5DistributionPoint.REVALIDATE);
         try {
             if (connection.getResponseCode() != 200) {
                 throw new IOException("CRL 조회 실패: HTTP " + connection.getResponseCode());
             }
+            Batch5DistributionPoint.checkAge(connection.getHeaderField("Age"));
             try (var input = connection.getInputStream()) {
                 return read(input);
             }

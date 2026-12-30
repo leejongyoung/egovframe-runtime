@@ -34,8 +34,24 @@ import java.util.Map;
 final class Batch5CrlHistory implements AutoCloseable {
     private static final String DIRECTORY = "egovframe.batch5.crl-state-dir";
     private static final BigInteger UNNUMBERED = BigInteger.valueOf(-1);
+    private final Path directory;
     private final Map<String, Revision> observed = new HashMap<>();
+    private final Map<String, Revision> confirmed = new HashMap<>();
     private boolean inconsistent;
+
+    Batch5CrlHistory() {
+        String configured = System.getProperty(DIRECTORY);
+        directory = configured == null ? Path.of(System.getProperty("user.home", ""), ".egovframe", "batch5-crl")
+                : Path.of(configured);
+        if (!directory.isAbsolute() || Files.isSymbolicLink(directory)) {
+            throw new SecurityException(DIRECTORY + "에 신뢰할 수 있는 절대 디렉터리 경로가 필요합니다.");
+        }
+    }
+
+    @FunctionalInterface
+    interface InitialCheck {
+        X509CRL current(X509CRL candidate) throws IOException, GeneralSecurityException;
+    }
 
     private record Revision(long issued, BigInteger number, String digest) {
         boolean newerThan(Revision previous) {
@@ -50,7 +66,7 @@ final class Batch5CrlHistory implements AutoCloseable {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
     }
 
-    void observe(X509Certificate issuer, X509CRL crl) throws GeneralSecurityException {
+    void observe(X509Certificate issuer, X509CRL crl, InitialCheck check) throws GeneralSecurityException, IOException {
         // 분할 목록은 이미 거부했습니다. 주소·설정 이름·CA 인증서 갱신으로 이력이 분리되지 않게 합니다.
         var key = MessageDigest.getInstance("SHA-256");
         key.update(issuer.getSubjectX500Principal().getEncoded());
@@ -64,6 +80,14 @@ final class Batch5CrlHistory implements AutoCloseable {
             }
         }
         var revision = new Revision(crl.getThisUpdate().getTime(), number, hash(crl.getTBSCertList()));
+        // 서명·유효기간만으로는 아직 본 적 없는 CRL의 최신성을 판단할 수 없습니다.
+        if (Files.notExists(directory.resolve(scope), LinkOption.NOFOLLOW_LINKS)) {
+            X509CRL current = check.current(crl);
+            if (current != crl && !revision.digest.equals(hash(current.getTBSCertList()))) {
+                throw new SecurityException("HTTPS 발급처의 최신 CRL과 일치하지 않습니다.");
+            }
+            confirmed.put(scope, revision);
+        }
         var previous = observed.putIfAbsent(scope, revision);
         if (previous != null && !previous.equals(revision)) {
             inconsistent = true;
@@ -79,18 +103,12 @@ final class Batch5CrlHistory implements AutoCloseable {
         if (observed.isEmpty()) {
             return;
         }
-        String configured = System.getProperty(DIRECTORY);
-        Path directory = configured == null ? Path.of(System.getProperty("user.home", ""), ".egovframe", "batch5-crl")
-                : Path.of(configured);
-        if (!directory.isAbsolute() || Files.isSymbolicLink(directory)) {
-            throw new SecurityException(DIRECTORY + "에 신뢰할 수 있는 절대 디렉터리 경로가 필요합니다.");
-        }
         Files.createDirectories(directory);
         synchronized (Batch5CrlHistory.class) {
             try (var channel = FileChannel.open(directory.resolve("history.lock"), StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS); var lock = channel.lock()) {
                 for (var entry : observed.entrySet()) {
-                    if (!advance(directory.resolve(entry.getKey()), entry.getValue())) {
+                    if (!advance(entry.getKey(), entry.getValue())) {
                         inconsistent = true;
                     }
                 }
@@ -103,9 +121,14 @@ final class Batch5CrlHistory implements AutoCloseable {
         }
     }
 
-    private static boolean advance(Path scope, Revision revision) throws IOException, GeneralSecurityException {
+    private boolean advance(String issuer, Revision revision) throws IOException, GeneralSecurityException {
+        Path scope = directory.resolve(issuer);
         Path file = scope.resolve("latest");
         if (Files.notExists(scope, LinkOption.NOFOLLOW_LINKS)) {
+            // 조회 후 잠금을 얻기 전에 이력이 사라진 경우에도 미확인 목록으로 초기화하지 않습니다.
+            if (!revision.equals(confirmed.get(issuer))) {
+                throw new SecurityException("검증 중 CRL 이력이 유실됐습니다.");
+            }
             Files.createDirectory(scope);
         } else {
             // 기존 발급기관의 파일 유실·손상을 첫 방문으로 간주하지 않습니다.

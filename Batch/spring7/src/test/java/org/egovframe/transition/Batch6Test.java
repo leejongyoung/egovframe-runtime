@@ -152,6 +152,7 @@ class Batch6Test {
 
     @AfterAll
     static void restoreDistributionPoints() throws Exception {
+        Batch5BinaryTest.publish("issuer", "current");
         for (String name : List.of("issuer", "foreign", "bridge", "root")) {
             Files.copy(Batch5BinaryTest.list(name.equals("issuer") ? "current" : name),
                     Path.of("baseline", "target", "live", name + ".crl"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
@@ -193,6 +194,15 @@ class Batch6Test {
         var step = new StepBuilder("export", repository).<String, String>chunk(2)
                 .transactionManager(transactions).reader(reader).listener((StepExecutionListener) reader).writer(writer).build();
         var job = new JobBuilder("receipts", repository).start(step).build();
+        // 실행기를 유지한 채 전체 이력 볼륨을 잃어도 과거 HTTP 목록으로 새 기준을 만들지 않습니다.
+        Path history = Path.of(System.getProperty(Batch5BinaryTest.HISTORY));
+        Files.move(history, history.resolveSibling("lost-crl-history"));
+        Batch5BinaryTest.publish("issuer", "revoked");
+        assertThatThrownBy(() -> policy.run(job, params)).isInstanceOf(SecurityException.class)
+                .hasMessageContaining("최신 CRL과 일치하지 않습니다");
+        assertThat(repository.getLastJobExecution("receipts", params).getId()).isEqualTo(failed.getId());
+        assertThat(Files.readString(output)).isEqualTo(before);
+        assertThat(checkpoint.getInt("receipts.sequence")).isEqualTo(2);
         // 운영자가 주소를 지정하지 않아도 인증서에 서명된 각 배포 지점의 변경을 반영합니다.
         for (String name : List.of("issuer", "foreign", "bridge", "root")) {
             Path live = Path.of("baseline", "target", "live", name + ".crl");

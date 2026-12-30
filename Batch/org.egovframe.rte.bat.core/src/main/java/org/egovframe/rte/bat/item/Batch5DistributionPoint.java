@@ -36,6 +36,8 @@ import java.util.Locale;
 
 /** 서명과 발급 경로를 확인한 인증서에서 직접 발급기관의 전체 CRL 주소만 선택합니다. */
 final class Batch5DistributionPoint {
+    static final String REVALIDATE = "no-cache, no-store, max-age=0";
+
     private Batch5DistributionPoint() {
     }
 
@@ -136,6 +138,21 @@ final class Batch5DistributionPoint {
         }
     }
 
+    static URI httpsReference(URI point) {
+        if ("https".equalsIgnoreCase(point.getScheme())) {
+            return point;
+        }
+        // 허용한 HTTP(80) 배포 지점과 같은 호스트·경로·쿼리만 HTTPS(443)로 확인합니다.
+        String query = point.getRawQuery();
+        return URI.create("https://" + point.getHost() + point.getRawPath() + (query == null ? "" : "?" + query));
+    }
+
+    static void checkAge(String age) throws IOException {
+        if (age != null && !"0".equals(age.trim())) {
+            throw new IOException("HTTPS 발급처에서 캐시된 CRL을 반환했습니다.");
+        }
+    }
+
     static byte[] download(URI uri) throws IOException {
         var connection = ConnectionConfig.custom().setConnectTimeout(Timeout.ofSeconds(3))
                 .setSocketTimeout(Timeout.ofSeconds(5)).build();
@@ -147,13 +164,17 @@ final class Batch5DistributionPoint {
                 .disableRedirectHandling().disableAutomaticRetries().disableContentCompression()
                 .disableCookieManagement().disableAuthCaching().build()) {
             var get = new HttpGet(uri);
-            get.setHeader("Cache-Control", "no-cache");
+            get.setHeader("Cache-Control", REVALIDATE);
             return client.execute(get, response -> {
                 if (response.getCode() != 200 || response.getEntity() == null) {
                     get.cancel();
                     throw new IOException("CRL 조회 실패: HTTP " + response.getCode());
                 }
                 try {
+                    if ("https".equalsIgnoreCase(uri.getScheme())) {
+                        var age = response.getHeader("Age");
+                        checkAge(age == null ? null : age.getValue());
+                    }
                     return Batch5Revocation.read(response.getEntity().getContent());
                 } catch (IOException | SecurityException invalid) {
                     // 크기 초과 등의 실패 후 나머지 본문을 끝까지 읽지 않습니다.

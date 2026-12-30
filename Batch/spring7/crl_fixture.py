@@ -15,7 +15,7 @@ class Lists(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_CONNECT(self):
-        if self.path not in ('crl.batch.test:443', 'pki.batch.internal:443'):
+        if self.path not in ('crl.batch.test:443', 'pki.batch.internal:443', '10.23.45.67:443', 'crl.batch.local:443'):
             self.send_error(403)
             return
         self.send_response_only(200, 'Connection established')
@@ -28,6 +28,9 @@ class Lists(http.server.BaseHTTPRequestHandler):
             self.send_error(403)
             return
         if isinstance(self.connection, ssl.SSLSocket):
+            if 'no-cache' not in self.headers.get('Cache-Control', ''):
+                self.send_error(412)
+                return
             url = 'https://' + self.headers['Host'] + self.path
         else:
             url = self.path
@@ -40,6 +43,8 @@ class Lists(http.server.BaseHTTPRequestHandler):
             self.send_error(503)
             return
         self.send_response(200)
+        if self.server.paths[url].with_suffix('.aged').exists():
+            self.send_header('Age', '60')
         self.send_header('Content-Type', 'application/pkix-crl')
         self.send_header('Content-Length', str(len(data)))
         self.end_headers()
@@ -57,6 +62,9 @@ def serve(keys, live, command):
             'https://pki.batch.internal/root.crl',
             'http://crl.batch.local/other.crl',
         )}
+        for url, path in list(server.paths.items()):
+            if url.startswith('http://'):
+                server.paths['https://' + url[7:]] = live.parent / 'authority' / path.name
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             return subprocess.call(command, env=dict(os.environ, EGOV_TEST_CRL_PORT=str(server.server_port),
