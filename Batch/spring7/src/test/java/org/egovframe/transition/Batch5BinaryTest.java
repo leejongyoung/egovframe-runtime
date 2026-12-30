@@ -32,6 +32,8 @@ class Batch5BinaryTest {
     static final String TRUSTED = "egovframe.batch5.trusted-signers";
     static final String CRL = "egovframe.batch5.crl-source";
     private static final String ISSUER = "egovframe.batch5.crl-issuer";
+    static final String PARTNER_CRL = CRL + ".partner";
+    private static final String PARTNER_ISSUER = ISSUER + ".partner";
     private static final Path BASELINE = Path.of("baseline", "target", "test-classes");
     private static final String PROCESSOR = "org/egovframe/customer/LabelProcessor.class";
     private static final String LABEL = """
@@ -142,6 +144,86 @@ class Batch5BinaryTest {
 
     static Path list(String name) {
         return BASELINE.resolveSibling(name + ".crl").toAbsolutePath();
+    }
+
+    @Test
+    void rejectMissingAmbiguousOrMismatchedCoSignerAuthority(@TempDir Path dir) throws Exception {
+        Path jar = BASELINE.resolveSibling("customer.jar");
+        String partner = System.clearProperty(PARTNER_ISSUER);
+        String source = System.getProperty(PARTNER_CRL);
+        try {
+            rejectBeforeOutput(dir, jar, SecurityException.class, PARTNER_ISSUER);
+            System.clearProperty(PARTNER_CRL);
+            rejectBeforeOutput(dir, jar, SecurityException.class, "직접 발급기관을 확인할 수 없습니다");
+            System.setProperty(PARTNER_ISSUER, partner);
+            rejectBeforeOutput(dir, jar, SecurityException.class, PARTNER_CRL);
+            System.setProperty(PARTNER_CRL, System.getProperty(CRL));
+            rejectBeforeOutput(dir, jar, java.security.SignatureException.class, "폐기 여부를 확인할 수 없습니다");
+            System.setProperty(PARTNER_CRL, list("partner-stale").toString());
+            rejectBeforeOutput(dir, jar, SecurityException.class, "유효한 CRL이 아닙니다");
+            System.setProperty(PARTNER_CRL, source);
+            System.setProperty(ISSUER + ".duplicate", partner);
+            System.setProperty(CRL + ".duplicate", source);
+            rejectBeforeOutput(dir, jar, SecurityException.class, "발급기관이 중복");
+        } finally {
+            System.clearProperty(ISSUER + ".duplicate");
+            System.clearProperty(CRL + ".duplicate");
+            System.setProperty(PARTNER_ISSUER, partner);
+            System.setProperty(PARTNER_CRL, source);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void singleIssuerStillWorksWithoutOtherLists(@TempDir Path dir) throws Exception {
+        Path single = BASELINE.resolveSibling("single.jar");
+        String partner = System.getProperty(PARTNER_ISSUER);
+        String source = System.getProperty(PARTNER_CRL);
+        try {
+            System.setProperty(PARTNER_CRL, dir.resolve("unavailable.crl").toString());
+            try (var loader = processorLoader(single); var context = new GenericApplicationContext()) {
+                context.setClassLoader(loader);
+                load(context, LABEL);
+                ItemProcessor<String, String> processor = context.getBean("labels", ItemProcessor.class);
+                assertThat(processor.process(" 서울 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:서울");
+            }
+            System.clearProperty(PARTNER_CRL);
+            System.clearProperty(PARTNER_ISSUER);
+            try (var loader = processorLoader(single); var context = new GenericApplicationContext()) {
+                context.setClassLoader(loader);
+                load(context, LABEL);
+                ItemProcessor<String, String> processor = context.getBean("labels", ItemProcessor.class);
+                assertThat(processor.process(" 인천 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:인천");
+            }
+        } finally {
+            System.setProperty(PARTNER_ISSUER, partner);
+            System.setProperty(PARTNER_CRL, source);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void resolveNamedIssuersBySigningKeyAndRecheckPartner(@TempDir Path dir) throws Exception {
+        Path live = Files.copy(list("foreign"), dir.resolve("partner.crl"));
+        String issuer = System.clearProperty(ISSUER);
+        String source = System.clearProperty(CRL);
+        String partnerSource = System.setProperty(PARTNER_CRL, live.toString());
+        try (var context = new GenericApplicationContext()) {
+            System.setProperty(ISSUER + ".primary", issuer);
+            System.setProperty(CRL + ".primary", source);
+            load(context, LABEL);
+            ItemProcessor<String, String> processor = context.getBean("labels", ItemProcessor.class);
+            assertThat(processor.process(" 대구 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:대구");
+            Files.copy(list("partner-revoked"), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            assertThatThrownBy(() -> processor.process(" 부산 ")).isInstanceOf(SecurityException.class)
+                    .hasMessageContaining("폐기된 인증서");
+        } finally {
+            System.clearProperty(ISSUER + ".primary");
+            System.clearProperty(CRL + ".primary");
+            System.setProperty(PARTNER_CRL, partnerSource);
+            System.setProperty(ISSUER, issuer);
+            System.setProperty(CRL, source);
+        }
     }
 
     @Test

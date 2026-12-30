@@ -30,19 +30,21 @@ target="$PWD/baseline/target"
 for ca in issuer foreign; do
     keytool -genkeypair -alias "$ca" -keyalg EC -groupname secp256r1 -validity 30 \
         -dname "CN=Batch test issuer" -ext BC:critical=ca:true -ext KU:critical=keyCertSign,cRLSign "${store[@]}"
+    keytool -exportcert -alias "$ca" "${store[@]}" -file "$target/$ca.cer"
 done
-keytool -exportcert -alias issuer "${store[@]}" -file "$target/issuer.cer"
 # 같은 이름의 다른 인증서도 구별해야 합니다. 허용 지문은 JAR이 아니라 시험 발급처에서 가져옵니다.
-for alias in fixture other expired server; do
+for alias in fixture partner other expired server; do
+    ca=issuer
     cert=(-ext EKU=codeSigning)
     case "$alias" in
+        partner) ca=foreign ;;
         expired) cert+=(-startdate -10d) ;;
         server) cert=(-ext EKU=serverAuth) ;;
     esac
     keytool -genkeypair -alias "$alias" -keyalg EC -groupname secp256r1 -validity 2 \
         -dname "CN=Batch migration fixture" "${store[@]}"
     keytool -certreq -alias "$alias" "${store[@]}" -file "$keys/request"
-    keytool -gencert -alias issuer "${store[@]}" -infile "$keys/request" -outfile "$target/$alias.cer" \
+    keytool -gencert -alias "$ca" "${store[@]}" -infile "$keys/request" -outfile "$target/$alias.cer" \
         -validity 2 -ext KU=digitalSignature "${cert[@]}"
     keytool -importcert -noprompt -alias "$alias" "${store[@]}" -file "$target/$alias.cer"
 done
@@ -51,19 +53,23 @@ serial() {
     openssl x509 -inform DER -in "$target/$1.cer" -noout -serial |
         perl -MMath::BigInt -ne 'die unless /^serial=([0-9a-f]+)$/i; print Math::BigInt->from_hex("0x$1")'
 }
-keytool -gencrl -alias issuer "${store[@]}" -id 1 -validity 2 -file "$target/current.crl"
+# 각 정상 목록의 폐기 번호가 다른 CA의 서명 인증서와 같아도 차단하지 않아야 합니다.
+keytool -gencrl -alias issuer "${store[@]}" -id "$(serial partner)" -validity 2 -file "$target/current.crl"
 keytool -gencrl -alias issuer "${store[@]}" -id "$(serial fixture)" -file "$target/revoked.crl"
 keytool -gencrl -alias issuer "${store[@]}" -id "$(serial other)" -file "$target/other.crl"
 keytool -gencrl -alias issuer "${store[@]}" -id 1 -startdate -4d -validity 1 -file "$target/stale.crl"
 keytool -gencrl -alias issuer "${store[@]}" -id 1 -startdate +2d -file "$target/future.crl"
-keytool -gencrl -alias foreign "${store[@]}" -id 1 -file "$target/foreign.crl"
-trusted=$(shasum -a 256 baseline/target/fixture.cer | cut -d ' ' -f 1)
+keytool -gencrl -alias foreign "${store[@]}" -id "$(serial fixture)" -validity 1 -file "$target/foreign.crl"
+keytool -gencrl -alias foreign "${store[@]}" -id "$(serial partner)" -file "$target/partner-revoked.crl"
+keytool -gencrl -alias foreign "${store[@]}" -id 1 -startdate -4d -validity 1 -file "$target/partner-stale.crl"
+trusted=$(shasum -a 256 "$target/fixture.cer" "$target/partner.cer" | cut -d ' ' -f 1 | paste -sd, -)
 for alias in other expired server; do
     jarsigner "${store[@]}" -signedjar "baseline/target/$alias.jar" "$customer" "$alias"
 done
-jarsigner "${store[@]}" "$customer" fixture
-jarsigner -verify -strict "${store[@]}" "$customer" fixture
-jarsigner "${store[@]}" -signedjar baseline/target/both.jar "$customer" other
+jarsigner "${store[@]}" -signedjar "$target/single.jar" "$customer" fixture
+jarsigner "${store[@]}" -signedjar "$target/both.jar" "$target/single.jar" other
+jarsigner "${store[@]}" -signedjar "$customer" "$target/single.jar" partner
+jarsigner -verify -strict "${store[@]}" "$customer" fixture partner
 cp "$customer" baseline/target/partial.jar
 jar --update --file baseline/target/partial.jar -C baseline/target/test-classes org/egovframe/transition/Batch5Test.class
 unset BATCH_TEST_PIN
@@ -74,6 +80,7 @@ mvn -B -ntp -f baseline/pom.xml surefire:test
 mvn -B -ntp -V -fae -f ../pom.xml -Dboot.version="$1" \
     -Degovframe.batch5.trusted-signers="$trusted" \
     -Degovframe.batch5.crl-issuer="$target/issuer.cer" -Degovframe.batch5.crl-source="$target/current.crl" \
+    -Degovframe.batch5.crl-issuer.partner="$target/foreign.cer" -Degovframe.batch5.crl-source.partner="$target/foreign.crl" \
     -Dspring.framework.version="$framework" -Dspring.batch.version="$batch" \
     -Dspring.integration.version="$integration" -Dspring.security.version="$integration" \
     -Dmicrometer.version="$micrometer" -Dmicrometer.egov.version="$micrometer" \
