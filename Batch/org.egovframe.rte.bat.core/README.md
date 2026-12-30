@@ -147,7 +147,7 @@ bash Batch/spring7/verify.sh 4.2.1
 
 ### 운영 서명자 허용 목록
 
-운영 배포 담당자가 **JAR과 별도로 승인한 최종 서명 인증서**의 DER 파일을 사용하세요. JAR 자체, 인증서 표시 이름, CA 인증서나 개인 키에서 허용 목록을 만들지 마세요. 다음은 서로 다른 두 발급기관의 인증서로 공동 서명한 경우입니다.
+운영 배포 담당자가 **JAR과 별도로 승인한 최종 서명 인증서**의 DER 파일을 사용하세요. JAR 자체, 인증서 표시 이름, CA 인증서나 개인 키에서 허용 목록을 만들지 마세요. 다음 예시는 `approved.der`는 루트가 직접 발급하고, `partner.der`는 별도 루트와 중간 CA 두 곳을 거쳐 발급한 경우입니다.
 
 ```sh
 pins=$(shasum -a 256 approved.der partner.der | cut -d ' ' -f 1 | paste -sd, -)
@@ -156,6 +156,10 @@ java -Degovframe.batch5.trusted-signers="$pins" \
      -Degovframe.batch5.crl-source=https://pki.example.org/code-signing.crl \
      -Degovframe.batch5.crl-issuer.partner=/etc/batch/partner.cer \
      -Degovframe.batch5.crl-source.partner=https://partner.example.org/code-signing.crl \
+     -Degovframe.batch5.crl-issuer.bridge=/etc/batch/bridge.cer \
+     -Degovframe.batch5.crl-source.bridge=https://partner.example.org/issuing-cas.crl \
+     -Degovframe.batch5.crl-issuer.root=/etc/batch/root.cer \
+     -Degovframe.batch5.crl-source.root=https://partner.example.org/intermediate-cas.crl \
      -jar application.jar
 ```
 
@@ -163,8 +167,9 @@ java -Degovframe.batch5.trusted-signers="$pins" \
 - 여러 서명자가 있으면 모두 허용해야 합니다. 모든 클래스와 일반 리소스의 서명자 집합이 같아야 하며 매니페스트의 외부 `Class-Path`는 허용하지 않습니다. 유효기간은 실행 시점 기준이며 CA 인증서, 디지털 서명이나 코드 서명 용도에 맞지 않는 인증서는 거부합니다. 이전 타임스탬프로 만료된 인증서를 허용하지 않습니다.
 - `crl-issuer`에는 서명 인증서를 직접 발급한 CA의 공개 인증서 절대 경로를 지정하세요. `crl-source`에는 해당 CA의 **전체 DER 폐기 목록(CRL)** HTTPS 주소 또는 로컬 파일 절대 경로를 지정하세요. 예시 주소를 운영 주소로 교체하세요. 로컬 파일은 운영 배포 절차에서 최신 목록으로 원자적으로 교체하세요.
 - 등록 시, 정책 실행기로 작업을 시작하기 전, 스텝 첫 호출 및 스트림을 열 때 목록을 다시 읽습니다. 실행 중에도 `nextUpdate` 이후에는 재검증합니다. 폐기·발급기관 불일치·서명 오류·기한 경과·조회 실패 시 이전 정상 목록으로 진행하지 않습니다. 정책 실행기는 같은 컨텍스트에 등록된 사용자 JAR 전체를 확인합니다.
-- 기존 단일 발급기관 설정은 그대로 유효합니다. 추가 CA마다 `crl-issuer.<이름>`과 `crl-source.<이름>`을 짝지어 지정하세요. 모든 쌍에 이름을 붙여도 됩니다. 이름은 영문자·숫자·`_`·`-`만 허용됩니다. 같은 CA의 여러 서명자는 한 쌍을 공유하세요.
-- 각 서명 인증서를 직접 발급한 CA를 인증서의 발급자 이름과 서명 검증으로 구별합니다. 일치하는 CA가 없거나 둘 이상이면 거부합니다. CA마다 자신의 목록만 대조하며, 사용 중인 CA 하나라도 조회·검증에 실패하면 다른 CA의 정상 목록으로 대체하지 않습니다. 재확인 시점은 각 CA 인증서와 CRL 중 가장 이른 만료 시각입니다.
+- 루트가 직접 발급한 기존 단일 CA 설정은 그대로 유효합니다. 중간 CA가 있으면 **직접 발급기관부터 자체 서명 루트까지** 모든 CA에 `crl-issuer.<이름>`과 `crl-source.<이름>`을 짝지어 지정하세요. 이름은 영문자·숫자·`_`·`-`만 허용되며 검증 순서와 무관합니다. 같은 CA의 설정은 여러 경로에서 공유하세요.
+- 예시의 `partner` 목록으로 최종 인증서를, `bridge` 목록으로 `partner` 중간 CA를, `root` 목록으로 `bridge` 중간 CA를 확인합니다. 루트 자체는 운영자가 관리하는 신뢰 기준입니다. 루트 신뢰를 철회하려면 해당 루트 설정을 제거하고 실행기를 재시작하세요.
+- 발급자 이름과 실제 서명 키로 경로를 구성하고 루트까지 PKIX 검증을 거칩니다. JAR에 포함된 인증서만으로 신뢰하지 않습니다. 경로 누락·중복·순환, JAR 체인과 등록 인증서 불일치, CA 권한·경로 길이 위반, 어느 한 단계의 폐기 또는 확인 불가 시 거부합니다. 사용 중인 CA별로 한 번의 검증에 목록 하나만 조회하며 가장 이른 만료 시각에 재확인합니다.
 - 델타·분할·간접 CRL, 16 MiB 초과, HTTP·리디렉션은 거부합니다. HTTPS는 JVM의 서버 신뢰 설정을 사용하며 연결 제한은 3초, 읽기 제한은 5초입니다. 목록 게시 전에는 폐기를 알 수 없으므로 긴급 차단 시 지문도 제거하고 모든 실행기를 재시작하세요.
 - 교체 중에는 이전·신규 지문과 각각의 발급기관 설정을 함께 유지하세요. 교체가 끝나면 이전 지문과 더 이상 사용하지 않는 발급기관 설정을 제거하세요. 폐기된 인증서는 허용 목록에 있어도 실행할 수 없습니다.
 - 적용 범위는 Batch 5 호환 어댑터로 실행하는 사용자 빈입니다. 애플리케이션 자체와 다른 의존성은 배포 단계에서 별도로 검증하세요. 사용자 빈이 없는 기본 Batch XML에는 지문 설정이 필요 없습니다.

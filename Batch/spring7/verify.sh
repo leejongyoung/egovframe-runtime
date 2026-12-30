@@ -27,9 +27,27 @@ jar --create --file "$customer" --manifest "$keys/manifest" \
 export BATCH_TEST_PIN=$(openssl rand -hex 18)
 store=(-keystore "$keys/test.p12" -storepass:env BATCH_TEST_PIN)
 target="$PWD/baseline/target"
-for ca in issuer foreign; do
+# issuer는 직접 발급하는 루트입니다. 별도 root → bridge → foreign 경로에서 foreign은 issuer와 같은 이름입니다.
+for ca in issuer root bridge foreign; do
+    parent=
+    case "$ca" in
+        issuer) name="Batch test issuer" ;;
+        root) name="Batch trust root" ;;
+        bridge) name="Batch intermediate"; parent=root; depth=1 ;;
+        foreign) name="Batch test issuer"; parent=bridge; depth=0 ;;
+    esac
     keytool -genkeypair -alias "$ca" -keyalg EC -groupname secp256r1 -validity 30 \
-        -dname "CN=Batch test issuer" -ext BC:critical=ca:true -ext KU:critical=keyCertSign,cRLSign "${store[@]}"
+        -dname "CN=$name" -ext BC:critical=ca:true -ext KU:critical=keyCertSign,cRLSign "${store[@]}"
+    if [[ -n $parent ]]; then
+        keytool -certreq -alias "$ca" "${store[@]}" -file "$keys/request"
+        keytool -gencert -alias "$parent" "${store[@]}" -infile "$keys/request" -outfile "$keys/reply" \
+            -rfc -validity 20 -ext BC:critical=ca:true,pathlen:"$depth" -ext KU:critical=keyCertSign,cRLSign
+        keytool -importcert -noprompt -alias "$ca" "${store[@]}" -file "$keys/reply"
+        if [[ $ca == bridge ]]; then
+            keytool -gencert -alias root "${store[@]}" -infile "$keys/request" -outfile "$target/reissued.cer" \
+                -validity 15 -ext BC:critical=ca:true,pathlen:1 -ext KU:critical=keyCertSign,cRLSign
+        fi
+    fi
     keytool -exportcert -alias "$ca" "${store[@]}" -file "$target/$ca.cer"
 done
 # 같은 이름의 다른 인증서도 구별해야 합니다. 허용 지문은 JAR이 아니라 시험 발급처에서 가져옵니다.
@@ -44,9 +62,10 @@ for alias in fixture partner other expired server; do
     keytool -genkeypair -alias "$alias" -keyalg EC -groupname secp256r1 -validity 2 \
         -dname "CN=Batch migration fixture" "${store[@]}"
     keytool -certreq -alias "$alias" "${store[@]}" -file "$keys/request"
-    keytool -gencert -alias "$ca" "${store[@]}" -infile "$keys/request" -outfile "$target/$alias.cer" \
-        -validity 2 -ext KU=digitalSignature "${cert[@]}"
-    keytool -importcert -noprompt -alias "$alias" "${store[@]}" -file "$target/$alias.cer"
+    keytool -gencert -alias "$ca" "${store[@]}" -infile "$keys/request" -outfile "$keys/reply" \
+        -rfc -validity 2 -ext KU=digitalSignature "${cert[@]}"
+    keytool -importcert -noprompt -alias "$alias" "${store[@]}" -file "$keys/reply"
+    keytool -exportcert -alias "$alias" "${store[@]}" -file "$target/$alias.cer"
 done
 # 승인 JAR을 다시 서명하지 않고 발급기관의 폐기 상태만 달리합니다.
 serial() {
@@ -62,6 +81,12 @@ keytool -gencrl -alias issuer "${store[@]}" -id 1 -startdate +2d -file "$target/
 keytool -gencrl -alias foreign "${store[@]}" -id "$(serial fixture)" -validity 1 -file "$target/foreign.crl"
 keytool -gencrl -alias foreign "${store[@]}" -id "$(serial partner)" -file "$target/partner-revoked.crl"
 keytool -gencrl -alias foreign "${store[@]}" -id 1 -startdate -4d -validity 1 -file "$target/partner-stale.crl"
+for ca in root bridge; do
+    if [[ $ca == root ]]; then child=bridge; else child=foreign; fi
+    keytool -gencrl -alias "$ca" "${store[@]}" -id 1 -validity 2 -file "$target/$ca.crl"
+    keytool -gencrl -alias "$ca" "${store[@]}" -id "$(serial "$child")" -file "$target/$ca-revoked.crl"
+    keytool -gencrl -alias "$ca" "${store[@]}" -id 1 -startdate -4d -validity 1 -file "$target/$ca-stale.crl"
+done
 trusted=$(shasum -a 256 "$target/fixture.cer" "$target/partner.cer" | cut -d ' ' -f 1 | paste -sd, -)
 for alias in other expired server; do
     jarsigner "${store[@]}" -signedjar "baseline/target/$alias.jar" "$customer" "$alias"
@@ -81,6 +106,8 @@ mvn -B -ntp -V -fae -f ../pom.xml -Dboot.version="$1" \
     -Degovframe.batch5.trusted-signers="$trusted" \
     -Degovframe.batch5.crl-issuer="$target/issuer.cer" -Degovframe.batch5.crl-source="$target/current.crl" \
     -Degovframe.batch5.crl-issuer.partner="$target/foreign.cer" -Degovframe.batch5.crl-source.partner="$target/foreign.crl" \
+    -Degovframe.batch5.crl-issuer.bridge="$target/bridge.cer" -Degovframe.batch5.crl-source.bridge="$target/bridge.crl" \
+    -Degovframe.batch5.crl-issuer.root="$target/root.cer" -Degovframe.batch5.crl-source.root="$target/root.crl" \
     -Dspring.framework.version="$framework" -Dspring.batch.version="$batch" \
     -Dspring.integration.version="$integration" -Dspring.security.version="$integration" \
     -Dmicrometer.version="$micrometer" -Dmicrometer.egov.version="$micrometer" \

@@ -185,14 +185,16 @@ class Batch6Test {
                 .transactionManager(transactions).reader(reader).listener((StepExecutionListener) reader).writer(writer).build();
         var job = new JobBuilder("receipts", repository).start(step).build();
         // 정상 시작했던 컨텍스트에서 재시작 직전에 같은 경로의 CRL이 갱신됩니다.
-        for (String property : List.of(Batch5BinaryTest.CRL, Batch5BinaryTest.PARTNER_CRL)) {
+        for (String name : List.of("", "partner", "bridge", "root")) {
+            String property = Batch5BinaryTest.CRL + (name.isEmpty() ? "" : "." + name);
             Path live = Files.copy(Path.of(System.getProperty(property)), dir.resolve("live.crl"));
             String current = System.setProperty(property, live.toString());
             try {
-                String revoked = property.equals(Batch5BinaryTest.CRL) ? "revoked" : "partner-revoked";
+                String revoked = name.isEmpty() ? "revoked" : name + "-revoked";
+                String reason = name.equals("bridge") || name.equals("root") ? "폐기된 중간 인증기관" : "폐기된 인증서";
                 Files.copy(Batch5BinaryTest.list(revoked), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 assertThatThrownBy(() -> policy.run(job, params)).isInstanceOf(SecurityException.class)
-                        .hasMessageContaining("폐기된 인증서");
+                        .hasMessageContaining(reason);
                 Files.delete(live);
                 assertThatThrownBy(() -> policy.run(job, params)).isInstanceOf(SecurityException.class)
                         .hasMessageContaining(Batch5BinaryTest.CRL);

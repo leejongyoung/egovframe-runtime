@@ -33,9 +33,10 @@ import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -70,13 +71,13 @@ public final class Batch5Revocation {
     }
 
     private record Authority(X509Certificate issuer, String source) {
-        boolean issued(X509Certificate leaf) throws GeneralSecurityException {
-            if (!leaf.getIssuerX500Principal().equals(issuer.getSubjectX500Principal())) {
+        boolean issued(X509Certificate certificate) throws GeneralSecurityException {
+            if (!certificate.getIssuerX500Principal().equals(issuer.getSubjectX500Principal())) {
                 return false;
             }
             // 갱신된 CA가 이전 CA와 같은 이름을 사용할 수 있어 실제 서명 키까지 대조합니다.
             try {
-                leaf.verify(issuer.getPublicKey());
+                certificate.verify(issuer.getPublicKey());
                 return true;
             } catch (SignatureException | InvalidKeyException mismatch) {
                 return false;
@@ -114,10 +115,10 @@ public final class Batch5Revocation {
         return result;
     }
 
-    private static Authority resolve(X509Certificate leaf, List<Authority> authorities) throws GeneralSecurityException {
+    private static Authority resolve(X509Certificate certificate, List<Authority> authorities) throws GeneralSecurityException {
         Authority match = null;
         for (var candidate : authorities) {
-            if (candidate.issued(leaf)) {
+            if (candidate.issued(certificate)) {
                 if (match != null) {
                     throw new SecurityException("같은 서명 인증서에 발급기관이 중복 지정됐습니다.");
                 }
@@ -125,24 +126,64 @@ public final class Batch5Revocation {
             }
         }
         if (match == null) {
-            throw new SecurityException("서명 인증서의 직접 발급기관을 확인할 수 없습니다.");
+            throw new SecurityException("인증서의 직접 발급기관을 확인할 수 없습니다.");
         }
         return match;
+    }
+
+    // path에는 최종 인증서부터 중간 CA까지, issuers에는 각 인증서의 발급기관부터 루트까지 담습니다.
+    private record Chain(List<X509Certificate> path, List<Authority> issuers) { }
+
+    private static Chain chain(CodeSigner signer, List<Authority> authorities) throws GeneralSecurityException {
+        var embedded = signer.getSignerCertPath().getCertificates();
+        var path = new ArrayList<X509Certificate>();
+        var issuers = new ArrayList<Authority>();
+        var certificate = (X509Certificate) embedded.get(0);
+        int intermediateCount = 0;
+        while (true) {
+            path.add(certificate);
+            Authority authority = resolve(certificate, authorities);
+            var issuer = authority.issuer();
+            if (path.contains(issuer)) {
+                throw new SecurityException("인증서 발급 경로에 순환이 있습니다.");
+            }
+            // JAR에 빠진 상위 인증서는 운영 설정으로만 보완합니다. 포함된 경로와 다르면 거부합니다.
+            if (embedded.size() > path.size() && !issuer.equals(embedded.get(path.size()))) {
+                throw new SecurityException("JAR 인증서 체인과 등록한 발급기관이 일치하지 않습니다.");
+            }
+            issuer.checkValidity();
+            boolean[] usage = issuer.getKeyUsage();
+            if (issuer.getBasicConstraints() < intermediateCount || issuer.hasUnsupportedCriticalExtension()
+                    || (usage != null && (!usage[5] || !usage[6]))) {
+                throw new SecurityException("발급기관의 경로 길이 또는 인증서·CRL 서명 권한이 올바르지 않습니다.");
+            }
+            issuers.add(authority);
+            if (authority.issued(issuer)) {
+                if (embedded.size() > path.size() + 1) {
+                    throw new SecurityException("루트 뒤에 추가 인증서가 있습니다.");
+                }
+                return new Chain(path, issuers);
+            }
+            if (!issuer.getSubjectX500Principal().equals(issuer.getIssuerX500Principal())) {
+                intermediateCount++;
+            }
+            certificate = issuer;
+        }
     }
 
     static long verify(Set<CodeSigner> signers) {
         try {
             var factory = CertificateFactory.getInstance("X.509");
             var authorities = authorities(factory);
-            var groups = new LinkedHashMap<Authority, List<X509Certificate>>();
+            var chains = new ArrayList<Chain>(signers.size());
             for (var signer : signers) {
-                var leaf = (X509Certificate) signer.getSignerCertPath().getCertificates().get(0);
-                groups.computeIfAbsent(resolve(leaf, authorities), key -> new ArrayList<>()).add(leaf);
+                chains.add(chain(signer, authorities));
             }
-            // 검증 한 번에 사용 중인 CA별로 한 번만 조회하고 가장 이른 만료 시각을 적용합니다.
+            // 공동 서명자의 경로가 겹쳐도 한 번의 검증에서 같은 CA의 목록은 한 번만 가져옵니다.
+            var lists = new HashMap<Authority, X509CRL>();
             long expiresAt = Long.MAX_VALUE;
-            for (var group : groups.entrySet()) {
-                expiresAt = Math.min(expiresAt, verifyGroup(factory, group.getKey(), group.getValue()));
+            for (var chain : chains) {
+                expiresAt = Math.min(expiresAt, verifyChain(factory, chain, lists));
             }
             if (expiresAt <= System.currentTimeMillis()) {
                 throw new SecurityException("검증 중 발급기관 인증서 또는 CRL이 만료됐습니다.");
@@ -153,15 +194,9 @@ public final class Batch5Revocation {
         }
     }
 
-    private static long verifyGroup(CertificateFactory factory, Authority authority, List<X509Certificate> leaves)
+    private static X509CRL loadList(CertificateFactory factory, Authority authority)
             throws IOException, GeneralSecurityException {
         var issuer = authority.issuer();
-        issuer.checkValidity();
-        boolean[] usage = issuer.getKeyUsage();
-        if (issuer.getBasicConstraints() < 0 || issuer.hasUnsupportedCriticalExtension()
-                || (usage != null && (!usage[5] || !usage[6]))) {
-            throw new SecurityException("인증서와 CRL 서명 권한이 있는 발급기관이 필요합니다.");
-        }
         byte[] encoded = download(authority.source());
         var crl = (X509CRL) factory.generateCRL(new ByteArrayInputStream(encoded));
         // 델타·분할·간접 CRL은 단독으로 '미폐기'를 입증할 수 없습니다.
@@ -175,19 +210,38 @@ public final class Batch5Revocation {
         if (crl.getThisUpdate().after(now) || crl.getNextUpdate() == null || !crl.getNextUpdate().after(now)) {
             throw new SecurityException("현재 시점에 유효한 CRL이 아닙니다.");
         }
+        return crl;
+    }
+
+    private static long verifyChain(CertificateFactory factory, Chain chain, Map<Authority, X509CRL> lists)
+            throws IOException, GeneralSecurityException {
+        var pathLists = new ArrayList<X509CRL>(chain.path().size());
+        long expiresAt = Long.MAX_VALUE;
+        for (int i = 0; i < chain.path().size(); i++) {
+            var authority = chain.issuers().get(i);
+            var crl = lists.get(authority);
+            if (crl == null) {
+                crl = loadList(factory, authority);
+                lists.put(authority, crl);
+            }
+            if (crl.isRevoked(chain.path().get(i))) {
+                throw new SecurityException(i == 0 ? "폐기된 인증서로 서명된 Batch 5 사용자 JAR입니다."
+                        : "폐기된 중간 인증기관이 포함된 Batch 5 사용자 JAR입니다.");
+            }
+            pathLists.add(crl);
+            expiresAt = Math.min(expiresAt, authority.issuer().getNotAfter().getTime());
+            expiresAt = Math.min(expiresAt, crl.getNextUpdate().getTime());
+        }
+        // 중간 CA에서 검증을 끝내지 않고 운영자가 등록한 자체 서명 루트만 신뢰 기준으로 지정합니다.
+        var root = chain.issuers().get(chain.issuers().size() - 1).issuer();
         var validator = CertPathValidator.getInstance("PKIX");
         var checker = (PKIXRevocationChecker) validator.getRevocationChecker();
         checker.setOptions(Set.of(PKIXRevocationChecker.Option.PREFER_CRLS, PKIXRevocationChecker.Option.NO_FALLBACK));
-        var params = new PKIXParameters(Set.of(new TrustAnchor(issuer, null)));
+        var params = new PKIXParameters(Set.of(new TrustAnchor(root, null)));
         params.addCertPathChecker(checker);
-        params.addCertStore(CertStore.getInstance("Collection", new CollectionCertStoreParameters(List.of(crl))));
-        for (var leaf : leaves) {
-            if (crl.isRevoked(leaf)) {
-                throw new SecurityException("폐기된 인증서로 서명된 Batch 5 사용자 JAR입니다.");
-            }
-            validator.validate(factory.generateCertPath(List.of(leaf)), params);
-        }
-        return Math.min(issuer.getNotAfter().getTime(), crl.getNextUpdate().getTime());
+        params.addCertStore(CertStore.getInstance("Collection", new CollectionCertStoreParameters(pathLists)));
+        validator.validate(factory.generateCertPath(chain.path()), params);
+        return expiresAt;
     }
 
     private static Path localPath(String property, String value) {
