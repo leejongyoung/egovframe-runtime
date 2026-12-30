@@ -17,13 +17,13 @@
 ## 🔧 요구사항
 
 - Java 17 이상
-- Spring Boot 3.5.16 이상 (`egovframe-boot-starter-parent` 5.1.0 기준)
+- Spring Boot 4.2.1 후보 (4.1.4 비교용 별도 빌드). 공식 5.1.0과 구분하려면 저장소에서 `mvn -f Boot/pom.xml install`로 설치하세요.
 
 ## 📦 설치
 
 ### egovframe-boot-starter-parent 사용 시
 
-`egovframe-boot-starter-parent` 5.1.0 은 이 스타터를 자동으로 포함하지 않습니다. 필요한 서비스가 직접 선언하며, 버전은 Parent 가 import 하는 `egovframe-rte-root` 5.1.0 이 관리하므로 생략할 수 있습니다.
+`egovframe-boot-starter-parent` 5.1.0-boot4-SNAPSHOT에서 버전만 관리합니다. 필요한 서비스에 스타터를 직접 선언하세요.
 
 ```xml
 <dependency>
@@ -38,14 +38,14 @@
 <dependency>
     <groupId>org.egovframe.boot</groupId>
     <artifactId>egovframe-boot-starter-crypto</artifactId>
-    <version>5.1.0</version>
+    <version>5.1.0-boot4-SNAPSHOT</version>
 </dependency>
 ```
 
 ### Gradle
 
 ```gradle
-implementation 'org.egovframe.boot:egovframe-boot-starter-crypto:5.1.0'
+implementation 'org.egovframe.boot:egovframe-boot-starter-crypto:5.1.0-boot4-SNAPSHOT'
 ```
 
 ## ⚙️ 설정
@@ -249,10 +249,9 @@ limitations under the License.
 
 ## 📝 버전 정보
 
-- **현재 버전**: 5.1.0
+- **후보 버전**: 5.1.0-boot4-SNAPSHOT
 - **Java 버전**: 17
-- **Spring Boot 버전**: 3.5.16
-- **Last Updated**: 2026.10.23
+- **Spring Boot 버전**: 4.2.1
 
 ## 🤝 기여
 

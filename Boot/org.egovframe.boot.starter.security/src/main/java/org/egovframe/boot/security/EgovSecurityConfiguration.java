@@ -25,10 +25,14 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
-import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration;
+import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Fallback;
 import org.springframework.security.access.ConfigAttribute;
 import org.springframework.security.access.hierarchicalroles.RoleHierarchy;
 import org.springframework.security.access.hierarchicalroles.RoleHierarchyAuthoritiesMapper;
@@ -61,8 +65,7 @@ import java.util.*;
 
 /**
  * Spring Security 자동 구성(Globals.Auth=security).
- * <p>@Bean 간 의존은 메서드 파라미터로 주입받는다(proxyBeanMethods = false).
- * 기본 DataSource 생성 이후, Spring Boot 기본 SecurityFilterChain 보다 먼저 적용된다.</p>
+ * <p>기본 DataSource 구성 이후, Spring Boot의 기본 사용자와 서블릿 보안 필터 체인 구성보다 먼저 적용합니다.</p>
  *
  * @author 유지보수
  * @version 5.1
@@ -76,7 +79,8 @@ import java.util.*;
  * </pre>
  * @since 2025.06.01
  */
-@AutoConfiguration(after = DataSourceAutoConfiguration.class, before = SecurityAutoConfiguration.class)
+@AutoConfiguration(after = DataSourceAutoConfiguration.class,
+        before = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class, ServletWebSecurityAutoConfiguration.class})
 @EnableWebSecurity
 @EnableConfigurationProperties(EgovSecurityProperties.class)
 @ConditionalOnProperty(prefix = "Globals", name = "Auth", havingValue = "security")
@@ -144,6 +148,7 @@ public class EgovSecurityConfiguration {
     }
 
     @Bean
+    @Fallback
     public DataSourceFactoryBean securityDataSourceFactoryBean() {
         return new DataSourceFactoryBean(properties);
     }
@@ -155,14 +160,13 @@ public class EgovSecurityConfiguration {
         DaoAuthenticationProvider provider;
         if (passwordEncoder instanceof EgovIdSaltSha256PasswordEncoder idSaltPasswordEncoder) {
             // username 을 salt 로 전달하는 전용 Provider (기본 PasswordEncoder 는 timing 공격 방지 비교용으로 유지)
-            EgovDaoAuthenticationProvider egovProvider = new EgovDaoAuthenticationProvider();
+            EgovDaoAuthenticationProvider egovProvider = new EgovDaoAuthenticationProvider(jdbcUserService);
             egovProvider.setIdSaltPasswordEncoder(idSaltPasswordEncoder);
             provider = egovProvider;
         } else {
-            provider = new DaoAuthenticationProvider();
+            provider = new DaoAuthenticationProvider(jdbcUserService);
             provider.setPasswordEncoder(passwordEncoder);
         }
-        provider.setUserDetailsService(jdbcUserService);
 
         GrantedAuthoritiesMapper mapper = new RoleHierarchyAuthoritiesMapper(roleHierarchy);
         provider.setAuthoritiesMapper(mapper);
@@ -207,9 +211,7 @@ public class EgovSecurityConfiguration {
     @Bean
     public RoleHierarchy roleHierarchy(@Qualifier("hierarchyStrings") ObjectProvider<String> hierarchyStrings) {
         // 항상 생성 : sqlHierarchicalRoles 미설정 시 기본 계층(ROLE_ADMIN > ROLE_USER > ROLE_ANONYMOUS)
-        RoleHierarchyImpl hierarchy = new RoleHierarchyImpl();
-        hierarchy.setHierarchy(hierarchyStrings.getIfAvailable());
-        return hierarchy;
+        return RoleHierarchyImpl.fromHierarchy(hierarchyStrings.getObject());
     }
 
     @Bean
@@ -227,6 +229,7 @@ public class EgovSecurityConfiguration {
     }
 
     @Bean
+    @DependsOnDatabaseInitialization
     public SecuredObjectDAO securedObjectDAO(DataSourceFactoryBean securityDataSourceFactoryBean) {
         SecuredObjectDAO dao = new SecuredObjectDAO();
         dao.setDataSource(securityDataSourceFactoryBean.getObject());

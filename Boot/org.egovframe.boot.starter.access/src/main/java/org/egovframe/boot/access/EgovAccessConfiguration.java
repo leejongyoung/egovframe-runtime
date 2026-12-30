@@ -22,9 +22,11 @@ import org.egovframe.boot.access.service.impl.EgovAccessDao;
 import org.egovframe.boot.access.service.impl.EgovAccessServiceImpl;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Fallback;
 import org.springframework.util.StringUtils;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -82,7 +84,9 @@ public class EgovAccessConfiguration implements WebMvcConfigurer {
         }
     }
 
+    // 기존 DataSource를 다시 노출하는 빈이므로 Boot의 단일 DataSource 판정에서 우선하지 않습니다.
     @Bean
+    @Fallback
     public DataSourceFactoryBean accessDataSourceFactoryBean() {
         return new DataSourceFactoryBean(properties);
     }
@@ -98,6 +102,7 @@ public class EgovAccessConfiguration implements WebMvcConfigurer {
     }
 
     @Bean
+    @DependsOnDatabaseInitialization
     public EgovAccessDao egovAccessDao(DataSourceFactoryBean accessDataSourceFactoryBean,
                                        AuthorityUserFactoryBean authorityUserFactoryBean,
                                        RoleAndUrlFactoryBean roleAndUrlFactoryBean) {

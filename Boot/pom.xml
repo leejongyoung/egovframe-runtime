@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>org.egovframe.boot</groupId>
+    <artifactId>egovframe-boot-starters</artifactId>
+    <version>5.1.0-boot4-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <modules>
+        <module>../Parent/org.egovframe.boot.starter.parent</module>
+        <module>../Parent/org.egovframe.web.config.parent</module>
+        <module>org.egovframe.boot.starter.access</module>
+        <module>org.egovframe.boot.starter.crypto</module>
+        <module>org.egovframe.boot.starter.logging</module>
+        <module>org.egovframe.boot.starter.security</module>
+        <module>starter-tests</module>
+    </modules>
+</project>

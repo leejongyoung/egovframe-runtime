@@ -21,16 +21,16 @@ JDBC 기반 사용자 인증, DB 기반 URL 권한 관리(실행 중 재적재),
 ## 🔧 요구사항
 
 - Java 17 이상
-- Spring Boot 3.5.16 이상 (`egovframe-boot-starter-parent` 5.1.0 기준)
+- Spring Boot 4.2.1 후보 (4.1.4 비교용 별도 빌드). 공식 5.1.0과 구분하려면 저장소에서 `mvn -f Boot/pom.xml install`로 설치하세요.
 - Spring Web MVC(Servlet) 애플리케이션 — WebFlux 는 지원하지 않습니다
 - Maven 3.6.3 이상
-- Spring Security 6.5.11-egov.2 (`egovframe-rte-root` 5.1.0 이 지정하는 eGov 자체 빌드 — 해당 빌드를 받을 수 있는 Maven 저장소 필요)
+- Spring Security 7 (Boot BOM 관리, `spring-security-access` 포함)
 
 ## 📦 설치
 
 ### egovframe-boot-starter-parent 사용 시
 
-`egovframe-boot-starter-parent` 5.1.0 은 이 스타터를 자동으로 포함하지 않습니다. 필요한 서비스가 직접 선언하며, 버전은 Parent 가 import 하는 `egovframe-rte-root` 5.1.0 이 관리하므로 생략할 수 있습니다.
+`egovframe-boot-starter-parent` 5.1.0-boot4-SNAPSHOT에서 버전만 관리합니다. 필요한 서비스에 스타터를 직접 선언하세요.
 
 ```xml
 <dependency>
@@ -47,7 +47,7 @@ JDBC 기반 사용자 인증, DB 기반 URL 권한 관리(실행 중 재적재),
 <dependency>
     <groupId>org.egovframe.boot</groupId>
     <artifactId>egovframe-boot-starter-security</artifactId>
-    <version>5.1.0</version>
+    <version>5.1.0-boot4-SNAPSHOT</version>
 </dependency>
 ```
 
@@ -64,11 +64,8 @@ Globals.Auth=security
 | `security` | eGov 보안 설정(`securityFilterChain`) 만 적용 — Spring Boot 기본 보안은 적용되지 않음 |
 | 그 외 / 미지정 | eGov 보안 설정 미적용. **이 스타터가 classpath 에 있으므로 Spring Boot 기본 보안(`defaultSecurityFilterChain`, 모든 URL 인증 요구)이 활성화됨** |
 
-Spring Security 를 사용하지 않는 애플리케이션(예: `Globals.Auth=session` 으로 access 스타터만 사용)은 Spring Boot 보안 자동구성을 제외하세요.
 
-```properties
-spring.autoconfigure.exclude=org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration
-```
+세션 방식만 사용하는 앱에서는 Security 스타터를 의존성에서 빼고, 다른 보안 기능이 필요하면 앱에서 `SecurityFilterChain`을 명시하세요.
 
 자동구성은 `DataSourceAutoConfiguration` 이후, `SecurityAutoConfiguration` 이전에 적용됩니다.
 
@@ -372,5 +369,4 @@ limitations under the License.
 
 ---
 
-**Version**: 5.1.0
-**Last Updated**: 2026.10.23
+**후보 버전**: 5.1.0-boot4-SNAPSHOT

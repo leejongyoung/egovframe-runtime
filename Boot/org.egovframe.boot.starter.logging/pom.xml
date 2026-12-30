@@ -2,12 +2,11 @@
          xmlns="http://maven.apache.org/POM/4.0.0"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/maven-v4_0_0.xsd">
 
-    <!-- 부모 : 실행환경 루트 POM (라이브러리·플러그인 버전 일괄 관리) -->
     <parent>
-        <groupId>org.egovframe.rte</groupId>
-        <artifactId>egovframe-rte-root</artifactId>
-        <version>5.1.0</version>
-        <relativePath>../../pom.xml</relativePath>
+        <groupId>org.egovframe.boot</groupId>
+        <artifactId>egovframe-boot-starter-parent</artifactId>
+        <version>5.1.0-boot4-SNAPSHOT</version>
+        <relativePath>../../Parent/org.egovframe.boot.starter.parent/pom.xml</relativePath>
     </parent>
 
     <modelVersion>4.0.0</modelVersion>
@@ -43,7 +42,7 @@
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
 
         <!-- Micrometer Tracing -->
@@ -59,7 +58,7 @@
             <scope>provided</scope>
         </dependency>
 
-        <!-- Test : JUnit 버전은 루트 junit-bom 관리 -->
+        <!-- Test -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
@@ -69,7 +68,7 @@
 
     <build>
         <plugins>
-            <!-- annotationProcessorPaths : 루트 lombok 에 Boot 메타데이터 프로세서 추가 (지정 시 classpath 탐색 해제 → 둘 다 명시) -->
+            <!-- 부모의 Lombok 다음에 Boot 메타데이터 프로세서를 실행합니다. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
@@ -78,12 +77,10 @@
                         <path>
                             <groupId>org.springframework.boot</groupId>
                             <artifactId>spring-boot-configuration-processor</artifactId>
-                            <version>${spring.boot.version}</version>
                         </path>
                         <path>
                             <groupId>org.springframework.boot</groupId>
                             <artifactId>spring-boot-autoconfigure-processor</artifactId>
-                            <version>${spring.boot.version}</version>
                         </path>
                     </annotationProcessorPaths>
                 </configuration>

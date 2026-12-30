@@ -22,14 +22,14 @@
 ## 3. 요구사항
 
 - Java 17 이상
-- Spring Boot 3.5.16 이상
+- Spring Boot 4.2.1 후보 (4.1.4 비교용 별도 빌드). 공식 5.1.0과 구분하려면 저장소에서 `mvn -f Boot/pom.xml install`로 설치하세요.
 - Spring Web MVC(Servlet) 애플리케이션 — 서블릿 필터로 동작하며 WebFlux 는 지원하지 않습니다
 
 ## 4. 설치
 
 ### egovframe-boot-starter-parent 사용 시
 
-`egovframe-boot-starter-parent` 5.1.0 이 이 스타터의 버전을 관리하므로 `<version>` 없이 선언할 수 있습니다. 선언하면 아무 설정 없이도 요청 로깅이 동작하므로, 사용하지 않으려면 `org.egovframe.logging.enabled=false` 로 끄세요.
+`egovframe-boot-starter-parent` 5.1.0-boot4-SNAPSHOT에서 버전을 관리하므로 `<version>` 없이 선언할 수 있습니다. 요청 로깅을 사용하지 않으려면 `org.egovframe.logging.enabled=false`로 끄세요.
 
 ### Maven
 
@@ -37,14 +37,14 @@
 <dependency>
     <groupId>org.egovframe.boot</groupId>
     <artifactId>egovframe-boot-starter-logging</artifactId>
-    <version>5.1.0</version>
+    <version>5.1.0-boot4-SNAPSHOT</version>
 </dependency>
 ```
 
 ### Gradle
 
 ```gradle
-implementation 'org.egovframe.boot:egovframe-boot-starter-logging:5.1.0'
+implementation 'org.egovframe.boot:egovframe-boot-starter-logging:5.1.0-boot4-SNAPSHOT'
 ```
 
 분산 트레이싱(OpenTelemetry)과 연동하려면 아래 의존성을 함께 추가하세요.
@@ -187,10 +187,9 @@ limitations under the License.
 
 ## 11. 버전 정보
 
-- **현재 버전**: 5.1.0
+- **후보 버전**: 5.1.0-boot4-SNAPSHOT
 - **Java 버전**: 17
-- **Spring Boot 버전**: 3.5.16
-- **Last Updated**: 2026.10.23
+- **Spring Boot 버전**: 4.2.1
 
 ## 12. 기여
 

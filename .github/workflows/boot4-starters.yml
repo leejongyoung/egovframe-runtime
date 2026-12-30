@@ -1,0 +1,35 @@
+name: Spring 7 starter verification
+
+on:
+  push:
+    branches: [feat/spring7-boot4-starters]
+    paths: ['Boot/**', 'Parent/**', '.github/workflows/boot4-starters.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ['17', '21', '25']
+        boot: ['4.1.4', '4.2.1']
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+          cache-dependency-path: |
+            Parent/*/pom.xml
+            Boot/**/pom.xml
+      - run: python3 Boot/verify.py ${{ matrix.boot }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: boot-${{ matrix.boot }}-jdk-${{ matrix.java }}
+          path: Boot/target/${{ matrix.boot }}/
+          if-no-files-found: error
