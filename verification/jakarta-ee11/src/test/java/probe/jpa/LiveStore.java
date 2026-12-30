@@ -126,7 +126,7 @@ public final class LiveStore {
             } else if ("after".equals(gate)) {
                 hold(path, crash);
             } else if ("durable".equals(gate)) {
-                // The external recorder releases the HTTP response only after fsync.
+                // Leave the commit visible while the test controls delivery of the response.
                 hold(path, drain);
             }
             if (row == null) {

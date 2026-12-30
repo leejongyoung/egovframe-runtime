@@ -84,6 +84,7 @@ jobs:
             verification/jakarta-ee11/target/continuity.json
             verification/jakarta-ee11/target/promotion.json
             verification/jakarta-ee11/target/shipping.json
+            verification/jakarta-ee11/target/native-recovery.json
             verification/jakarta-ee11/target/disaster.json
             verification/jakarta-ee11/target/vault/
             verification/jakarta-ee11/target/*.log

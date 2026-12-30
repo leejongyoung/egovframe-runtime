@@ -16,6 +16,7 @@ from zipfile import ZipFile
 from continuity import verify_continuity
 from disaster import archive_and_lose
 from election import elect_writer
+from native_recovery import verify_native
 from replication import verify_promotion
 
 
@@ -87,33 +88,41 @@ class Database:
             raise RuntimeError(f'{self.engine}: restored rows differ from the source')
 
 
+IMAGES = ('postgres:17.6-alpine', 'mysql:8.0.46', 'mariadb:11.4.14')
+
+
 @contextmanager
-def databases(*, replicated=False, network='bridge'):
+def databases(*, replicated=False, network='bridge', images=IMAGES, logs=None):
     # Publish only loopback ports; never pass a caller-supplied JDBC URL to Hibernate.
     env = os.environ.copy()
     instances = {}
     with ExitStack() as containers:
-        for image in ('postgres:17.6-alpine', 'mysql:8.0.46', 'mariadb:11.4.14'):
+        for image in images:
             engine = image.split(':')[0]
             prefix = engine.upper()
             password = secrets.token_hex(20)
             settings = {prefix + '_USER': 'probe', prefix + '_PASSWORD': password}
+            mounts = ['-v', logs[engine] + ':/journal'] if logs else []
             if engine == 'postgres':
                 port = 5432
                 settings['POSTGRES_DB'] = 'jakarta_probe'
                 args = []
+                if logs:
+                    settings['POSTGRES_INITDB_WALDIR'] = '/journal'
+                    args.extend(['-c', 'wal_keep_size=256MB'])
             else:
                 port = 3306
                 settings[prefix + '_DATABASE'] = 'jakarta_probe'
                 settings[prefix + '_ROOT_PASSWORD'] = secrets.token_hex(20)
                 args = ['--character-set-server=utf8mb4', '--collation-server=utf8mb4_unicode_ci']
                 if replicated:
-                    args.extend(['--server-id=11', '--log-bin=probe-bin', '--binlog-format=ROW', '--sync-binlog=1'])
+                    binlog = '/journal/probe-bin' if logs else 'probe-bin'
+                    args.extend(['--server-id=11', f'--log-bin={binlog}', '--binlog-format=ROW', '--sync-binlog=1'])
                     if engine == 'mysql':
                         args.append('--plugin-load-add=semisync_source.so')
             flags = [item for key in settings for item in ('-e', key)]
             container = subprocess.check_output([
-                'docker', 'run', '-d', '--network', network, '-p', f'127.0.0.1::{port}', *flags, image, *args],
+                'docker', 'run', '-d', '--network', network, '-p', f'127.0.0.1::{port}', *mounts, *flags, image, *args],
                 env={**os.environ, **settings}, text=True).strip()
             db = Database(image, container, password, port, settings.get(prefix + '_ROOT_PASSWORD'))
             containers.callback(db.remove)
@@ -162,6 +171,8 @@ def package(maven, java17):
         for name, db in primaries.items():
             db.restore(cutover[name])
         archive_and_lose(ROOT, env, primaries)
+
+    verify_native(ROOT, databases, IMAGES, cutover)
 
     for phase in ('seed', 'recover', 'resume'):
         folder = f'{phase}-reports'
