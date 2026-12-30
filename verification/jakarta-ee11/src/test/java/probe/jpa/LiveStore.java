@@ -92,6 +92,10 @@ public final class LiveStore {
                 if (existing != null || exchange.getRequestMethod().equals("GET")) {
                     return existing;
                 }
+                if ("durable".equals(gate)) {
+                    store.employees.findById(1).orElseThrow().setDept("보관 후 수정");
+                    store.employees.softDeleteById(5);
+                }
                 Employee saved = store.employees.saveAndFlush(new Employee(key, "연속성"));
                 if ("drain".equals(gate)) {
                     hold(path, drain);
@@ -102,6 +106,9 @@ public final class LiveStore {
             });
             if ("after".equals(gate)) {
                 hold(path, crash);
+            } else if ("durable".equals(gate)) {
+                // The external recorder releases the HTTP response only after fsync.
+                hold(path, drain);
             }
             if (row == null) {
                 reply(exchange, 404, "missing");

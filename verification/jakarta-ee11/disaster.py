@@ -9,7 +9,8 @@ from pathlib import Path
 import secrets
 import subprocess
 
-from continuity import call, park, require, worker
+from continuity import call, crash, park, require, worker
+from journal import record_changes, replay_changes
 from replication import (configure, docker, pg, promote_if_fenced, replica_status, semi_status,
                          start_replica, volume, wait_until)
 
@@ -92,7 +93,7 @@ def archive_and_lose(root, env, primaries):
             require(disks[name][0] != disks[name][1], 'Expected distinct disks')
             require(primary.rows() == replica.rows(), name + ': initial copy differs')
         evidence = partition(root, env, network, primaries, replicas, disks)
-        # All writers have exited. No copy is taken from a node after the fault.
+        # Freeze the base before starting the post-backup writer.
         for name, primary in primaries.items():
             rows, dump = primary.checkpoint()
             wait_until(name + ' catch-up', lambda: replicas[name].rows() == rows)
@@ -103,7 +104,20 @@ def archive_and_lose(root, env, primaries):
 
         nodes = [*primaries.values(), *replicas.values()]
         ids = [db.container for db in nodes]
-        docker('kill', '--signal=KILL', *ids)
+        paths = {'POSTGRESQL' if name == 'postgres' else name.upper(): name for name in primaries}
+        with ThreadPoolExecutor(max_workers=9) as pool, worker(root, env, 'NEW', 'journal') as (process, port):
+            held = park(pool, port, port, paths, {'late-open': 'before', 'late-uncertain': 'after',
+                                                  'late-ack': 'durable'})
+            for name, db in primaries.items():
+                record_changes(vault, db)
+            call(port, 'POST', '/release')
+            for key, name in paths.items():
+                receipt = held.pop(f'/{key}/late-ack').result(timeout=15)
+                require(receipt.endswith(':late-ack:NEW'), receipt)
+                evidence[name]['post_backup_ack'] = receipt
+            # No dump, journal read or replication wait between acknowledgement and loss.
+            docker('kill', '--signal=KILL', *ids)
+            crash(process, held)
         codes = docker('inspect', '-f', '{{.State.ExitCode}}', *ids).splitlines()
         require(codes == ['137'] * len(ids), f'Unexpected exit codes: {codes}')
         for db in nodes:
@@ -121,4 +135,5 @@ def restore_archive(vault, destinations):
     for name, db in destinations.items():
         rows = (vault / (name + '.rows')).read_bytes()
         db.restore((rows, (vault / (name + '.sql')).read_bytes()))
-        print(f'{name}: restored {len(rows.splitlines())} rows from independent checkpoint', flush=True)
+        replay_changes(vault, db)
+        print(f'{name}: restored {len(rows.splitlines())} base rows + 2 post-backup commits', flush=True)

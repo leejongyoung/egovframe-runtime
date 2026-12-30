@@ -192,20 +192,26 @@ class MigrationIT {
     void rebuild(Database database) {
         try (var context = open(database, Phase.REBUILD)) {
             var employees = context.getBean(EmployeeRepository.class);
-            assertEquals(6, employees.count());
+            assertEquals(8, employees.count());
+            assertEquals("보관 후 수정", employees.findById(1).orElseThrow().getDept());
             assertNotNull(employees.findById(2).orElseThrow().getDeletedDate());
+            assertNotNull(employees.findById(5).orElseThrow().getDeletedDate());
             assertEquals("마지막 '커밋'", employees.findById(6).orElseThrow().getName());
             assertTrue(employees.findById(7).isEmpty());
             Employee accepted = employees.findById(8).orElseThrow();
             assertEquals("drain", accepted.getName());
             assertEquals("NEW", accepted.getCreatedBy());
             assertEquals("연속성", accepted.getDept());
+            var changes = employees.findAll().stream().filter(e -> e.getId() > accepted.getId()).toList();
+            assertEquals(List.of("late-ack", "late-uncertain"),
+                    changes.stream().map(Employee::getName).sorted().toList());
+            changes.forEach(e -> assertEquals("NEW", e.getCreatedBy()));
             Employee added = employees.save(new Employee("재해 복구 후 등록", "운영"));
-            assertTrue(added.getId() > accepted.getId());
+            assertTrue(changes.stream().allMatch(e -> added.getId() > e.getId()));
             Employee reread = employees.findById(added.getId()).orElseThrow();
             assertEquals("재해 복구 후 등록", reread.getName());
             assertEquals("REBUILD", reread.getCreatedBy());
-            assertEquals(7, employees.count());
+            assertEquals(9, employees.count());
         }
     }
 

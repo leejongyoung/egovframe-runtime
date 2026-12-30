@@ -14,7 +14,8 @@ import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 from continuity import verify_continuity
-from disaster import archive_and_lose, restore_archive
+from disaster import archive_and_lose
+from election import elect_writer
 from replication import verify_promotion
 
 
@@ -87,7 +88,7 @@ class Database:
 
 
 @contextmanager
-def databases(*, replicated=False):
+def databases(*, replicated=False, network='bridge'):
     # Publish only loopback ports; never pass a caller-supplied JDBC URL to Hibernate.
     env = os.environ.copy()
     instances = {}
@@ -112,7 +113,7 @@ def databases(*, replicated=False):
                         args.append('--plugin-load-add=semisync_source.so')
             flags = [item for key in settings for item in ('-e', key)]
             container = subprocess.check_output([
-                'docker', 'run', '-d', '-p', f'127.0.0.1::{port}', *flags, image, *args],
+                'docker', 'run', '-d', '--network', network, '-p', f'127.0.0.1::{port}', *flags, image, *args],
                 env={**os.environ, **settings}, text=True).strip()
             db = Database(image, container, password, port, settings.get(prefix + '_ROOT_PASSWORD'))
             containers.callback(db.remove)
@@ -231,12 +232,11 @@ def report(mode):
 
 
 def rebuild(archive, java17):
-    with databases() as (env, destinations):
-        restore_archive(archive, destinations)
-        legacy('rebuild', env, java17)
     folder = 'rebuild-reports'
+    with elect_writer(databases, archive, TARGET / folder) as env:
+        legacy('rebuild', env, java17)
     shutil.copytree(ROOT / 'legacy/target' / folder, TARGET / folder, dirs_exist_ok=True)
-    if len(report('rebuild')) != len(destinations):
+    if len(report('rebuild')) != 3:
         raise RuntimeError('Incomplete archive recovery')
 
 
