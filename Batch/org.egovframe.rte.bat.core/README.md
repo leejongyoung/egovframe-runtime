@@ -26,6 +26,7 @@ src/main/java/org/egovframe/rte/bat/
 │   └── EgovBatchException.java
 ├── item/
 │   ├── DefaultItemReader.java
+│   ├── DefaultItemStreams.java
 │   └── DefaultItemWriter.java
 ├── support/
 │   ├── EgovJobVariableListener.java
@@ -128,6 +129,14 @@ bash Batch/spring7/verify.sh 4.2.1
 기존 Batch 5 기본 키로 생성한 저장소에서는 DB별 공식 마이그레이션 SQL을 적용하고 `EgovBatch5JobKeyGenerator`를 `@EnableJdbcJobRepository`의 `jobKeyGenerator` 빈으로 지정하세요. 사용자 정의 키나 Batch 6 기본 키와 혼용하지 마세요. 새 DB에는 이 호환 설정이 필요하지 않습니다.
 
 `EgovSafeFlatFileItemWriter`를 생성할 때 `LineAggregator`를 생성자에 전달하세요. XML 설정도 `lineAggregator` 속성 대신 `<constructor-arg ref="lineAggregator"/>`를 사용합니다.
+
+### 기본 입출력 구성 변경 후 재시작
+
+`DefaultItemReader`·`DefaultItemWriter`와 이 버전에서 생성한 XML은 같은 스텝의 읽기 위치와 파일 기록 위치를 공유합니다. 구분자 파일·고정 길이 파일·JDBC에서 중단된 작업을 두 방식 사이에서 전환할 수 있습니다.
+
+- 이전 XML은 기존 파라미터로 다시 생성해 교체하세요. 먼저 별도 시험 경로에서 `<스텝>.reader.xml.conf.flag=true`와 `<스텝>.writer.xml.conf.flag=true`로 XML을 얻으세요. 운영 파일에 새 작업을 시작해 XML을 얻지 마세요.
+- 같은 JobInstance를 재시작하고 스텝 이름·입력 순서·파일 경로·인코딩·형식·SQL 및 인자를 유지하세요. JDBC는 고정된 입력과 고유한 정렬 순서가 필요합니다.
+- 기존 직접 위임체, XML 빈, 스텝 프록시의 체크포인트가 한 종류만 있으면 그 위치를 이어 씁니다. 여러 위치가 남았거나 파일 위치와 기록 건수 중 하나만 남았다면 중단합니다. 이때 키를 임의로 지우지 말고 메타데이터와 출력의 마지막 정상 커밋을 대조해 함께 복원하세요.
 
 ## 최소 설정 예시
 

@@ -29,12 +29,11 @@ import org.springframework.batch.infrastructure.item.file.FlatFileItemWriter;
 import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineAggregator;
 import org.springframework.batch.infrastructure.item.file.transform.FieldExtractor;
 import org.springframework.batch.infrastructure.item.file.transform.LineAggregator;
-import org.springframework.core.io.FileSystemResource;
-import org.springframework.core.io.Resource;
-import org.springframework.core.io.WritableResource;
 
 import javax.sql.DataSource;
 import java.io.IOException;
+
+import static org.egovframe.rte.bat.item.DefaultItemStreams.xml;
 
 /**
  * @author 서경석
@@ -85,7 +84,6 @@ public class DefaultItemWriter<T> implements ItemStreamWriter<T> {
     /**
      * File 입력인 경우 사용되는 설정
      */
-    private Resource resource;
     private String resourceName;
     private String[] fieldNames;
     private String names;
@@ -109,10 +107,7 @@ public class DefaultItemWriter<T> implements ItemStreamWriter<T> {
     public void beforeStep(StepExecution stepExecution) throws ClassNotFoundException {
         this.stepName = stepExecution.getStepName();
         this.jobParameters = stepExecution.getJobParameters();
-        String flag = jobParameters.getString(stepName + XML_CONF_FLAG_KEY);
-        if ((flag != null) && "true".equalsIgnoreCase(flag)) {
-            printXmlConf = true;
-        }
+        printXmlConf = Boolean.parseBoolean(jobParameters.getString(stepName + XML_CONF_FLAG_KEY));
         makeWriterConfigValue();
     }
 
@@ -172,7 +167,6 @@ public class DefaultItemWriter<T> implements ItemStreamWriter<T> {
                         fieldRanges[idx] = Integer.parseInt(rangeArray[idx]);
                     }
                 }
-                this.resource = new FileSystemResource(resourceName);
                 this.fieldNames = names.split(",");
             } else if (JDBC_DB_TYPE.equalsIgnoreCase(this.writerResourceType)) {
                 this.sql = jobParameters.getString(stepName + WRITER_SQL_KEY);
@@ -224,7 +218,7 @@ public class DefaultItemWriter<T> implements ItemStreamWriter<T> {
                 lineAggregator = makeEgovFixedLengthLineAggregator(fieldExtractor);
             }
             try {
-                FlatFileItemWriter<T> fileWriter = new FlatFileItemWriter<>((WritableResource) resource, lineAggregator);
+                FlatFileItemWriter<T> fileWriter = new DefaultItemStreams.FileWriter<>(resourceName, lineAggregator, stepName);
                 fileWriter.afterPropertiesSet();
                 this.writer = fileWriter;
             } catch (IllegalArgumentException e) {
@@ -262,7 +256,9 @@ public class DefaultItemWriter<T> implements ItemStreamWriter<T> {
                 throw new RuntimeException("[" + e.getClass().getSimpleName() + "] " + this.writerResourceType + " 타입의 DB을 write 하기 위한 EgovJdbcBatchItemWriter 생성에 실패 하였습니다. : " + e.getMessage(), e);
             }
         }
-        printXmlConfig();
+        if (printXmlConf) {
+            LOGGER.info("======= {} WRITER 설정(XML 버전) =========\n{}================================================", stepName, xmlConfig());
+        }
     }
 
     // 2026.03.24 KISA 보안취약점 조치
@@ -283,54 +279,38 @@ public class DefaultItemWriter<T> implements ItemStreamWriter<T> {
         }
     }
 
-    private void printXmlConfig() {
-        if (printXmlConf) {
-            if (DELIMITED_FILE_TYPE.equalsIgnoreCase(this.writerResourceType)) {
-                LOGGER.info("======= " + stepName + " WRITER 설정(XML 버전) =========\n"
-                        + "<bean id=\"" + stepName + ".writer\" class=\"org.springframework.batch.infrastructure.item.file.FlatFileItemWriter\" scope=\"step\">\n"
-                        + "  <constructor-arg index=\"0\" value=\"" + this.resourceName + "\" />\n"
-                        + "  <constructor-arg index=\"1\">\n"
-                        + "    <bean class=\"org.springframework.batch.infrastructure.item.file.transform.DelimitedLineAggregator\">\n"
-                        + "      <property name=\"delimiter\" value=\"" + this.delimiter + "\" />\n"
-                        + "      <property name=\"fieldExtractor\">\n"
-                        + "        <bean class=\"org.egovframe.rte.bat.core.item.file.transform.EgovFieldExtractor\">\n"
-                        + "          <property name=\"names\" value=\"" + this.names + "\" />\n"
-                        + "        </bean>\n"
-                        + "      </property>\n"
-                        + "    </bean>\n"
-                        + "  </constructor-arg>\n"
-                        + "</bean>\n"
-                        + "================================================");
-            } else if (FIXED_LENGTH_FILE_TYPE.equalsIgnoreCase(this.writerResourceType)) {
-                LOGGER.info("======= " + stepName + " Writer 설정(XML 버전) =========\n"
-                        + "<bean id=\"" + stepName + ".writer\" class=\"org.springframework.batch.infrastructure.item.file.FlatFileItemWriter\" scope=\"step\">\n"
-                        + "  <constructor-arg index=\"0\" value=\"" + this.resourceName + "\" />\n"
-                        + "  <constructor-arg index=\"1\">\n"
-                        + "    <bean class=\"org.egovframe.rte.bat.core.item.file.transform.EgovFixedLengthLineAggregator\">\n"
-                        + "      <property name=\"fieldRanges\" value=\"" + this.ranges + "\" />\n"
-                        + "      <property name=\"fieldExtractor\">\n"
-                        + "        <bean class=\"org.egovframe.rte.bat.core.item.file.transform.EgovFieldExtractor\">\n"
-                        + "          <property name=\"names\" value=\"" + this.names + "\" />\n"
-                        + "        </bean>\n"
-                        + "      </property>\n"
-                        + "    </bean>\n"
-                        + "  </constructor-arg>\n"
-                        + "</bean>\n"
-                        + "================================================");
-            } else if (JDBC_DB_TYPE.equalsIgnoreCase(this.writerResourceType)) {
-                LOGGER.info("======= " + stepName + " Writer 설정(XML 버전) =========\n"
-                        + "<bean id=\"" + stepName + ".writer\" class=\"org.egovframe.rte.bat.core.item.database.EgovJdbcBatchItemWriter\">\n"
-                        + "  <property name=\"assertUpdates\" value=\"true\" />\n"
-                        + "  <property name=\"itemPreparedStatementSetter\">\n"
-                        + "    <bean class=\"org.egovframe.rte.bat.core.item.database.support.EgovMethodMapItemPreparedStatementSetter\" />\n"
-                        + "  </property>\n"
-                        + "  <property name=\"sql\" value=\"" + this.sql + "\" />\n"
-                        + "  <property name=\"params\" value=\"" + this.tempParams + "\" />\n"
-                        + "  <property name=\"dataSource\" ref=\"dataSource\" />\n"
-                        + "</bean>\n"
-                        + "================================================");
-            }
+    String xmlConfig() {
+        if (JDBC_DB_TYPE.equalsIgnoreCase(writerResourceType)) {
+            return """
+                    <bean id="%s.writer" class="org.egovframe.rte.bat.core.item.database.EgovJdbcBatchItemWriter">
+                      <property name="assertUpdates" value="true"/>
+                      <property name="itemPreparedStatementSetter">
+                        <bean class="org.egovframe.rte.bat.core.item.database.support.EgovMethodMapItemPreparedStatementSetter"/>
+                      </property>
+                      <property name="sql" value="%s"/>
+                      <property name="params" value="%s"/>
+                      <property name="dataSource" ref="dataSource"/>
+                    </bean>
+                    """.formatted(xml(stepName), xml(sql), xml(tempParams));
         }
+        boolean delimited = DELIMITED_FILE_TYPE.equalsIgnoreCase(writerResourceType);
+        return """
+                <bean id="%1$s.writer" class="%2$s" scope="step">
+                  <constructor-arg index="0" value="%3$s"/>
+                  <constructor-arg index="1">
+                    <bean class="%4$s">
+                      <property name="%5$s" value="%6$s"/>
+                      <property name="fieldExtractor">
+                        <bean class="org.egovframe.rte.bat.core.item.file.transform.EgovFieldExtractor">
+                          <property name="names" value="%7$s"/>
+                        </bean>
+                      </property>
+                    </bean>
+                  </constructor-arg>
+                  <constructor-arg index="2" value="%1$s"/>
+                </bean>
+                """.formatted(xml(stepName), DefaultItemStreams.FileWriter.class.getName(), xml(resourceName),
+                        delimited ? DelimitedLineAggregator.class.getName() : EgovFixedLengthLineAggregator.class.getName(),
+                        delimited ? "delimiter" : "fieldRanges", xml(delimited ? delimiter : ranges), xml(names));
     }
-
 }
