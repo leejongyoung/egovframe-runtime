@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 import java.net.URL;
@@ -83,7 +84,47 @@ class Batch5BinaryTest {
     }
 
     @Test
-    void refuseSealedCustomerPackage(@TempDir Path dir) throws Exception {
+    void rejectDamagedSignedCopyBeforeOpeningOutput(@TempDir Path dir) throws Exception {
+        Path damaged = dir.resolve("damaged.jar");
+        try (var source = new JarFile(BASELINE.resolveSibling("customer.jar").toFile(), true);
+                var copy = new JarOutputStream(Files.newOutputStream(damaged))) {
+            for (var entry : java.util.Collections.list(source.entries())) {
+                copy.putNextEntry(new JarEntry(entry.getName()));
+                try (var input = source.getInputStream(entry)) {
+                    input.transferTo(copy);
+                }
+                if (PROCESSOR.equals(entry.getName())) {
+                    assertThat(entry.getCodeSigners()).isNotEmpty();
+                    copy.write(0);
+                }
+            }
+        }
+        Path file = Files.writeString(dir.resolve("protected.txt"), "완료된 출력");
+        try (var loader = processorLoader(damaged); var context = new GenericApplicationContext()) {
+            context.setClassLoader(loader);
+            context.getBeanFactory().registerSingleton("target", file.toFile());
+            String xml = """
+                    <bean id="out" class="java.io.FileOutputStream" destroy-method="close">
+                        <constructor-arg ref="target"/>
+                    </bean>
+                    """ + LABEL;
+            assertThatThrownBy(() -> load(context, xml)).isInstanceOf(BeanDefinitionStoreException.class)
+                    .hasRootCauseInstanceOf(SecurityException.class);
+            assertThat(Files.readString(file)).isEqualTo("완료된 출력");
+        }
+    }
+
+    private URLClassLoader processorLoader(Path jar) throws IOException {
+        return new URLClassLoader(new URL[] {jar.toUri().toURL()}, getClass().getClassLoader()) {
+            @Override public URL getResource(String name) {
+                return PROCESSOR.equals(name) ? findResource(name) : super.getResource(name);
+            }
+        };
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void runSealedCustomerPackageWithoutEditingOriginal(@TempDir Path dir) throws Exception {
         var manifest = new Manifest();
         manifest.getMainAttributes().putValue("Manifest-Version", "1.0");
         manifest.getMainAttributes().putValue("Sealed", "true");
@@ -92,14 +133,13 @@ class Batch5BinaryTest {
             output.putNextEntry(new JarEntry(PROCESSOR));
             Files.copy(BASELINE.resolve(PROCESSOR), output);
         }
-        try (var loader = new URLClassLoader(new URL[] {jar.toUri().toURL()}, getClass().getClassLoader()) {
-            @Override public URL getResource(String name) {
-                return PROCESSOR.equals(name) ? findResource(name) : super.getResource(name);
-            }
-        }; var context = new GenericApplicationContext()) {
+        byte[] original = Files.readAllBytes(jar);
+        try (var loader = processorLoader(jar); var context = new GenericApplicationContext()) {
             context.setClassLoader(loader);
-            assertThatThrownBy(() -> load(context, LABEL)).isInstanceOf(BeanDefinitionStoreException.class)
-                    .hasMessageContaining("봉인");
+            load(context, LABEL);
+            ItemProcessor<String, String> processor = context.getBean("labels", ItemProcessor.class);
+            assertThat(processor.process(" 부산 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:부산");
         }
+        assertThat(Files.readAllBytes(jar)).isEqualTo(original);
     }
 }

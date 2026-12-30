@@ -19,6 +19,9 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.commons.ClassRemapper;
 import org.springframework.beans.factory.BeanDefinitionStoreException;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
+import org.springframework.beans.factory.support.AbstractBeanDefinition;
+import org.springframework.beans.factory.support.DefaultSingletonBeanRegistry;
 
 import java.io.IOException;
 import java.net.JarURLConnection;
@@ -26,25 +29,31 @@ import java.net.URL;
 import java.security.CodeSigner;
 import java.security.CodeSource;
 import java.security.SecureClassLoader;
-import java.util.jar.Attributes;
+import java.util.Locale;
 
 /** 해당 컨텍스트의 XML에 선언된 로컬 사용자 빈만 대상으로 하며 원본 JAR과 부모 로더는 건드리지 않습니다. */
 final class Batch5ItemClassLoader extends SecureClassLoader {
-    Batch5ItemClassLoader(ClassLoader parent) {
-        super(parent);
+    private final ConfigurableListableBeanFactory factory;
+    private OriginalBatch5Loader originals;
+    private Batch5Callbacks callbacks;
+
+    Batch5ItemClassLoader(ConfigurableListableBeanFactory factory) {
+        super(factory.getBeanClassLoader());
+        this.factory = factory;
     }
 
-    synchronized Class<?> adapt(String name) {
+    synchronized void adapt(AbstractBeanDefinition bean, String name) {
         Class<?> loaded = findLoadedClass(name);
         if (loaded != null) {
-            return loaded;
+            bean.setBeanClass(loaded);
+            return;
         }
         String path = name.replace('.', '/') + ".class";
         URL resource = getParent().getResource(path);
         if (resource == null || !(resource.getProtocol().equals("file")
                 || resource.toExternalForm().startsWith("jar:file:")
                 || resource.toExternalForm().startsWith("jar:nested:"))) {
-            return null;
+            return;
         }
         try {
             var connection = resource.openConnection();
@@ -56,22 +65,31 @@ final class Batch5ItemClassLoader extends SecureClassLoader {
             var writer = new ClassWriter(0);
             reader.accept(new ClassRemapper(writer, remapper), 0);
             if (!remapper.changed()) {
-                return null;
+                return;
             }
             URL source = resource;
             if (connection instanceof JarURLConnection jar) {
-                var manifest = jar.getManifest();
-                String sealed = manifest == null ? null : manifest.getMainAttributes().getValue(Attributes.Name.SEALED);
-                var attributes = manifest == null ? null : manifest.getAttributes(path.substring(0, path.lastIndexOf('/') + 1));
-                if (jar.getJarEntry().getCodeSigners() != null || Boolean.parseBoolean(sealed)
-                        || attributes != null && Boolean.parseBoolean(attributes.getValue(Attributes.Name.SEALED))) {
-                    throw new BeanDefinitionStoreException("서명 또는 봉인된 Batch 5 클래스는 변환할 수 없습니다: " + name);
-                }
                 source = jar.getJarFileURL();
+                boolean signed = jar.getJarEntry().getCodeSigners() != null;
+                if (!signed && jar.getJarFile().stream().anyMatch(entry ->
+                        entry.getName().startsWith("META-INF/") && entry.getName().toUpperCase(Locale.ROOT).endsWith(".SF"))) {
+                    throw new SecurityException("서명된 JAR에 서명되지 않은 사용자 클래스가 있습니다: " + name);
+                }
+                if (signed || OriginalBatch5Loader.sealed(jar)) {
+                    if (originals == null) {
+                        originals = new OriginalBatch5Loader(getParent());
+                        if (factory instanceof DefaultSingletonBeanRegistry registry) {
+                            registry.registerDisposableBean(OriginalBatch5Loader.class.getName() + "@" + name, originals::close);
+                        }
+                        callbacks = new Batch5Callbacks(originals, factory);
+                    }
+                    OriginalBatch5Factory.wrap(bean, originals.original(name, jar), callbacks);
+                    return;
+                }
             }
             byte[] linked = writer.toByteArray();
-            return defineClass(name, linked, 0, linked.length, new CodeSource(source, (CodeSigner[]) null));
-        } catch (IOException | LinkageError e) {
+            bean.setBeanClass(defineClass(name, linked, 0, linked.length, new CodeSource(source, (CodeSigner[]) null)));
+        } catch (IOException | ReflectiveOperationException | SecurityException | LinkageError e) {
             throw new BeanDefinitionStoreException("Batch 5 사용자 빈을 연결할 수 없습니다: " + name, e);
         }
     }

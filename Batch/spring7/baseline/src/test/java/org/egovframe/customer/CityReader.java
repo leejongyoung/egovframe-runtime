@@ -16,6 +16,10 @@ public class CityReader implements ItemStreamReader<String>, StepExecutionListen
 
     @Override
     public void beforeStep(StepExecution step) {
+        var sourceJar = getClass().getProtectionDomain().getCodeSource();
+        if (sourceJar.getCodeSigners() == null || !getClass().getPackage().isSealed(sourceJar.getLocation())) {
+            throw new IllegalStateException("리더의 원본 서명 또는 패키지 봉인 누락");
+        }
         if (step.getJobParameters().getString("output") == null) {
             throw new IllegalStateException("출력 경로 누락");
         }

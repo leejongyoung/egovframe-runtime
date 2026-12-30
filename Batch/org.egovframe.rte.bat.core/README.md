@@ -138,7 +138,8 @@ bash Batch/spring7/verify.sh 4.2.1
 - `EgovCommandLineRunner`와 두 스케줄러도 자동 적용됩니다. Boot 없이 직접 만든 Spring 컨텍스트에서만 `refresh()` 전에 `new org.egovframe.rte.bat.item.DefaultItemXmlInitializer().initialize(context);`를 호출하세요.
 - 기본 생성기의 Batch 5·6 XML과 EasyBatch 파일·JDBC 설정 외에도 사용자 XML의 Batch 5 `FlatFileItemReader`, `FlatFileItemWriter`, `JdbcCursorItemReader`를 지원합니다. 빈 ID가 임의의 이름이어도 됩니다. 외부 매퍼 참조, 내부 빈, 복합 작성기 목록, 사용자 빈의 상태와 명시한 스트림 `name`을 유지합니다.
 - XML에 선언된 사용자 빈은 Batch 5의 `ItemStreamReader`·`ItemStreamWriter`·`ItemProcessor`·`StepExecutionListener`처럼 위치가 바뀌었지만 호출 규약이 같은 API를 직접 참조해도 다시 빌드할 필요가 없습니다. 기존 사용자 JAR을 그대로 두고 수정판 모듈과 그 의존성을 함께 적용하세요. Batch 5 프레임워크 JAR이나 별도 Java 에이전트는 추가하지 마세요.
-- 신뢰할 수 있는 로컬 클래스와 서명·봉인되지 않은 JAR만 대상입니다. 원본 클래스·XML·상태 키는 바꾸지 않습니다. 없어진 생성자, 반환 타입 등 호환되지 않는 API는 빈 등록 단계에서 거부합니다. 리플렉션으로 만든 이전 클래스명, 사용자 전용 직렬화 형식이나 XML에 선언되지 않은 별도 라이브러리는 자동 이행 대상이 아닙니다.
+- 서명 또는 패키지 봉인이 있는 로컬 사용자 JAR은 JVM이 원본을 그대로 읽습니다. `ItemReader`·`ItemWriter`·`ItemStream`과 그 조합, `ItemProcessor`, 스텝 리스너의 호출과 저장 위치를 연결합니다. 원본의 서명과 봉인을 제거하거나 재서명하지 마세요. 서명 검증 오류, 출처·봉인 불일치 또는 호환되지 않는 호출은 시작 전에 거부합니다.
+- 신뢰할 수 있는 배포처의 JAR만 사용하고 운영 서명자 신뢰 정책은 별도로 확인하세요. 없어진 생성자, 바뀐 반환 타입, 리플렉션에 쓰인 클래스명, 전용 직렬화 형식이나 XML에 선언되지 않은 외부 라이브러리는 자동 이행 대상이 아닙니다. 오류나 건너뛴 항목이 들어 있는 청크는 보호된 빈으로 자동 전달하지 않습니다.
 - `saveState=false`는 저장을 끈 설정입니다. 위치가 없는 이전 실행을 이어 쓰거나 다른 빈의 위치로 대체하지 않습니다. 중복·불완전한 위치나 이름 변경으로 재시작이 거부되면 원래 설정과 마지막 커밋의 파일·메타데이터를 함께 복원하세요.
 - 같은 JobInstance를 재시작하고 스텝 이름·입력 순서·파일 경로·인코딩·형식·SQL 및 인자를 유지하세요. JDBC는 고정된 입력과 고유한 정렬 순서가 필요합니다.
 - 기존 직접 위임체, XML 빈, 스텝 프록시의 체크포인트가 한 종류만 있으면 그 위치를 이어 씁니다. 여러 위치가 남았거나 파일 위치와 기록 건수 중 하나만 남았다면 중단합니다. 이때 키를 임의로 지우지 말고 메타데이터와 출력의 마지막 정상 커밋을 대조해 함께 복원하세요.

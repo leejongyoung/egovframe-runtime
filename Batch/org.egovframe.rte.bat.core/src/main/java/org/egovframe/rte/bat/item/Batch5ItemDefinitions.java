@@ -17,6 +17,7 @@ package org.egovframe.rte.bat.item;
 
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.BeanDefinitionVisitor;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.support.AbstractBeanDefinition;
 
 /** XML의 외부 참조는 그대로 두고, 내부 빈과 컬렉션 안의 Batch 5 정의까지 방문합니다. */
@@ -24,13 +25,13 @@ final class Batch5ItemDefinitions extends BeanDefinitionVisitor {
     private static final String OLD = "org.springframework.batch.item.";
     private static final String CURRENT = "org.springframework.batch.infrastructure.item.";
 
-    private final ClassLoader parent;
+    private final ConfigurableListableBeanFactory factory;
     private Batch5ItemClassLoader loader;
 
-    Batch5ItemDefinitions(ClassLoader parent) {
+    Batch5ItemDefinitions(ConfigurableListableBeanFactory factory) {
         // SQL, 경로, SpEL, 사용자 클래스명 등의 문자열은 치환하지 않습니다.
         super(value -> value);
-        this.parent = parent;
+        this.factory = factory;
     }
 
     @Override
@@ -77,13 +78,9 @@ final class Batch5ItemDefinitions extends BeanDefinitionVisitor {
 
     private void adaptUserClass(AbstractBeanDefinition bean, String type) {
         if (loader == null) {
-            loader = new Batch5ItemClassLoader(parent);
+            loader = new Batch5ItemClassLoader(factory);
         }
-        Class<?> linked = loader.adapt(type);
-        if (linked != null) {
-            // 빈 팩토리의 로더를 교체하면 같은 컨텍스트의 비공개 JPA 프록시가 깨집니다.
-            bean.setBeanClass(linked);
-        }
+        loader.adapt(bean, type);
     }
 
     private static void migrate(BeanDefinition bean, String type, String... parameters) {

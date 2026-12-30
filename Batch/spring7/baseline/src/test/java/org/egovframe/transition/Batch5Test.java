@@ -1,5 +1,7 @@
 package org.egovframe.transition;
 
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -59,7 +61,17 @@ class Batch5Test {
     void leaveCustomXmlExportAtFirstCommit() throws Exception {
         Path output = Path.of("target", "receipts.txt").toAbsolutePath();
         var parameters = new JobParametersBuilder().addString("output", output.toString()).toJobParameters();
-        try (var beans = new GenericApplicationContext()) {
+        URL jar = Path.of("target", "customer.jar").toUri().toURL();
+        try (var original = new URLClassLoader(new URL[] {jar}, getClass().getClassLoader()) {
+            @Override protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                if (name.equals("org.egovframe.transition.ReceiptWriter") || name.startsWith("org.egovframe.customer.")) {
+                    Class<?> loaded = findLoadedClass(name);
+                    return loaded != null ? loaded : findClass(name);
+                }
+                return super.loadClass(name, resolve);
+            }
+        }; var beans = new GenericApplicationContext()) {
+            beans.setClassLoader(original);
             beans.getBeanFactory().registerSingleton("dataSource", db);
             beans.getBeanFactory().registerScope("step", new StepScope());
             new XmlBeanDefinitionReader(beans).loadBeanDefinitions("classpath:custom-batch5.xml", "classpath:customer-reader.xml");
@@ -123,6 +135,9 @@ class ReceiptWriter implements ItemStreamWriter<String> {
     }
 
     @Override public void open(ExecutionContext state) {
+        if (getClass().getSigners() == null || getClass().getPackage().isSealed()) {
+            throw new IllegalStateException("작성기 서명 또는 패키지 상태 불일치");
+        }
         sequence = state.getInt("receipts.sequence", 0);
         output.open(state);
     }

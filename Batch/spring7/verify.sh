@@ -13,16 +13,30 @@ export PGHOST=127.0.0.1 PGPORT=${PGPORT:-5432}
 export SPRING_DATASOURCE_USERNAME=$PGUSER SPRING_DATASOURCE_PASSWORD=${PGPASSWORD:-}
 db="batch6_$$_${RANDOM}"
 createdb "$db"
-trap 'dropdb "$db"' EXIT
+keys=$(mktemp -d)
+trap 'rm -rf "$keys"; dropdb "$db"' EXIT
 export SPRING_DATASOURCE_URL="jdbc:postgresql://$PGHOST:$PGPORT/$db"
-mvn -B -ntp -V -f baseline/pom.xml clean test
-# Batch 5 실행에 사용한 사용자 클래스만 전달합니다. 이전 프레임워크나 테스트 본체는 제외합니다.
-jar --create --file baseline/target/customer.jar \
+mvn -B -ntp -V -f baseline/pom.xml clean test-compile
+
+# 두 세대에서 같은 시험 서명 원본을 읽습니다. 운영 인증서나 키 저장소를 사용하지 않습니다.
+customer=baseline/target/customer.jar
+printf 'Manifest-Version: 1.0\n\nName: org/egovframe/customer/\nSealed: true\n\n' > "$keys/manifest"
+jar --create --file "$customer" --manifest "$keys/manifest" \
     -C baseline/target/test-classes org/egovframe/transition/ReceiptWriter.class \
     -C baseline/target/test-classes org/egovframe/customer
-chmod a-w baseline/target/customer.jar
+export BATCH_TEST_PIN=$(openssl rand -hex 18)
+keytool -genkeypair -alias fixture -keyalg EC -groupname secp256r1 -validity 2 \
+    -dname "CN=Batch migration fixture" -keystore "$keys/test.p12" -storepass:env BATCH_TEST_PIN
+jarsigner -keystore "$keys/test.p12" -storepass:env BATCH_TEST_PIN "$customer" fixture
+jarsigner -verify -strict -keystore "$keys/test.p12" -storepass:env BATCH_TEST_PIN "$customer" fixture
+unset BATCH_TEST_PIN
+rm "$keys/test.p12"
+chmod a-w "$customer"
+shasum -a 256 "$customer" > "$keys/original.sha"
+mvn -B -ntp -f baseline/pom.xml surefire:test
 mvn -B -ntp -V -fae -f ../pom.xml -Dboot.version="$1" \
     -Dspring.framework.version="$framework" -Dspring.batch.version="$batch" \
     -Dspring.integration.version="$integration" -Dspring.security.version="$integration" \
     -Dmicrometer.version="$micrometer" -Dmicrometer.egov.version="$micrometer" \
     -Dmybatis.spring.version=4.1.0 -Djunit.version="$junit" clean verify
+shasum -a 256 -c "$keys/original.sha"

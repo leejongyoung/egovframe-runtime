@@ -73,7 +73,7 @@ public final class DefaultItemXmlInitializer
     }
 
     private static void adaptDefinitions(ConfigurableListableBeanFactory factory) {
-        var batch5 = new Batch5ItemDefinitions(factory.getBeanClassLoader());
+        var batch5 = new Batch5ItemDefinitions(factory);
         for (String id : factory.getBeanDefinitionNames()) {
             BeanDefinition bean = factory.getBeanDefinition(id);
             if (id.endsWith(".reader") || id.endsWith(".writer")) {

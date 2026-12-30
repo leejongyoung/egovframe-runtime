@@ -196,4 +196,39 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+
+    <build>
+        <plugins>
+            <!-- 원본 서명 빈의 호출 경계에서만 사용하는 Batch 5 계약입니다. 앱 클래스패스에는 노출하지 않습니다. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <version>3.9.0</version>
+                <executions>
+                    <execution>
+                        <id>isolate-batch5-contracts</id>
+                        <phase>process-resources</phase>
+                        <goals><goal>unpack</goal></goals>
+                        <configuration>
+                            <outputDirectory>${project.build.outputDirectory}/META-INF/egovframe/batch5</outputDirectory>
+                            <artifactItems>
+                                <artifactItem>
+                                    <groupId>org.springframework.batch</groupId>
+                                    <artifactId>spring-batch-infrastructure</artifactId>
+                                    <version>5.2.6</version>
+                                    <includes>org/springframework/batch/item/*.class</includes>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>org.springframework.batch</groupId>
+                                    <artifactId>spring-batch-core</artifactId>
+                                    <version>5.2.6</version>
+                                    <includes>**/core/Entity.class,**/core/StepExecution.class,**/core/StepContribution.class,**/core/StepListener.class,**/core/StepExecutionListener.class,**/core/JobExecution.class,**/core/JobInstance.class,**/core/JobParameter.class,**/core/JobParameters.class</includes>
+                                </artifactItem>
+                            </artifactItems>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
 </project>
