@@ -9,6 +9,7 @@ import javax.sql.DataSource;
 
 import org.egovframe.rte.bat.core.operation.EgovBatchSummaryListener;
 import org.egovframe.rte.bat.core.operation.EgovJobExecutionPolicyLauncher;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -149,6 +150,14 @@ class Batch6Test {
         }
     }
 
+    @AfterAll
+    static void restoreDistributionPoints() throws Exception {
+        for (String name : List.of("issuer", "foreign", "bridge", "root")) {
+            Files.copy(Batch5BinaryTest.list(name.equals("issuer") ? "current" : name),
+                    Path.of("baseline", "target", "live", name + ".crl"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void resumeBatch5CustomWriterAndNamedDelegates(@Autowired ApplicationContext application) throws Exception {
@@ -198,6 +207,10 @@ class Batch6Test {
                 Files.copy(Batch5BinaryTest.list(revoked), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 assertThatThrownBy(() -> policy.run(job, params)).isInstanceOf(SecurityException.class)
                         .hasMessageContaining(reason);
+                // 아직 만료되지 않은 과거 정상 목록으로 되돌려도 폐기 사실을 지울 수 없습니다.
+                Files.copy(Batch5BinaryTest.list(current), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                assertThatThrownBy(() -> policy.run(job, params)).isInstanceOf(SecurityException.class)
+                        .hasMessageContaining("과거 CRL 재전송");
                 Files.delete(live);
                 assertThatThrownBy(() -> policy.run(job, params)).isInstanceOf(SecurityException.class)
                         .hasStackTraceContaining("HTTP 503");
@@ -206,7 +219,7 @@ class Batch6Test {
                 assertThat(repository.getLastStepExecution(failed.getJobInstance(), "export").getExecutionContext()
                         .getInt("receipts.sequence")).isEqualTo(2);
             } finally {
-                Files.copy(Batch5BinaryTest.list(current), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                Files.copy(Batch5BinaryTest.list(name + "-new"), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }
         }
         var resumed = policy.run(job, params);

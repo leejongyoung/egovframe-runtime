@@ -184,8 +184,10 @@ public final class Batch5Revocation {
             }
             var lists = new HashMap<ListKey, X509CRL>();
             long expiresAt = Long.MAX_VALUE;
-            for (var chain : chains) {
-                expiresAt = Math.min(expiresAt, verifyChain(factory, chain, lists));
+            try (var history = new Batch5CrlHistory()) {
+                for (var chain : chains) {
+                    expiresAt = Math.min(expiresAt, verifyChain(factory, chain, lists, history));
+                }
             }
             if (expiresAt <= System.currentTimeMillis()) {
                 throw new SecurityException("검증 중 발급기관 인증서 또는 CRL이 만료됐습니다.");
@@ -216,8 +218,8 @@ public final class Batch5Revocation {
         return crl;
     }
 
-    private static long verifyChain(CertificateFactory factory, Chain chain, Map<ListKey, X509CRL> lists)
-            throws IOException, GeneralSecurityException {
+    private static long verifyChain(CertificateFactory factory, Chain chain, Map<ListKey, X509CRL> lists,
+                                    Batch5CrlHistory history) throws IOException, GeneralSecurityException {
         var pathLists = new ArrayList<X509CRL>(chain.path().size());
         long expiresAt = Long.MAX_VALUE;
         for (int i = 0; i < chain.path().size(); i++) {
@@ -227,6 +229,7 @@ public final class Batch5Revocation {
             var crl = lists.get(key);
             if (crl == null) {
                 crl = loadList(factory, key);
+                history.observe(authority.issuer(), crl);
                 lists.put(key, crl);
             }
             if (crl.isRevoked(certificate)) {

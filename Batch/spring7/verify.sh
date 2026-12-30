@@ -78,20 +78,55 @@ serial() {
         perl -MMath::BigInt -ne 'die unless /^serial=([0-9a-f]+)$/i; print Math::BigInt->from_hex("0x$1")'
 }
 # 각 정상 목록의 폐기 번호가 다른 CA의 서명 인증서와 같아도 차단하지 않아야 합니다.
-keytool -gencrl -alias issuer "${store[@]}" -id "$(serial partner)" -validity 2 -file "$target/current.crl"
-keytool -gencrl -alias issuer "${store[@]}" -id "$(serial fixture)" -file "$target/revoked.crl"
-keytool -gencrl -alias issuer "${store[@]}" -id "$(serial other)" -file "$target/other.crl"
+keytool -gencrl -alias issuer "${store[@]}" -id "$(serial partner)" -startdate -3H -validity 2 -file "$target/current.crl"
+keytool -gencrl -alias issuer "${store[@]}" -id "$(serial fixture)" -startdate -2H -file "$target/revoked.crl"
+keytool -gencrl -alias issuer "${store[@]}" -id "$(serial other)" -startdate -2H -file "$target/other.crl"
+keytool -gencrl -alias issuer "${store[@]}" -id 1 -startdate -1H -file "$target/issuer-new.crl"
 keytool -gencrl -alias issuer "${store[@]}" -id 1 -startdate -4d -validity 1 -file "$target/stale.crl"
 keytool -gencrl -alias issuer "${store[@]}" -id 1 -startdate +2d -file "$target/future.crl"
-keytool -gencrl -alias foreign "${store[@]}" -id "$(serial fixture)" -validity 1 -file "$target/foreign.crl"
-keytool -gencrl -alias foreign "${store[@]}" -id "$(serial partner)" -file "$target/partner-revoked.crl"
+keytool -gencrl -alias foreign "${store[@]}" -id "$(serial fixture)" -startdate -3H -validity 1 -file "$target/foreign.crl"
+keytool -gencrl -alias foreign "${store[@]}" -id "$(serial partner)" -startdate -2H -file "$target/partner-revoked.crl"
+keytool -gencrl -alias foreign "${store[@]}" -id 1 -startdate -1H -file "$target/foreign-new.crl"
 keytool -gencrl -alias foreign "${store[@]}" -id 1 -startdate -4d -validity 1 -file "$target/partner-stale.crl"
 for ca in root bridge; do
     if [[ $ca == root ]]; then child=bridge; else child=foreign; fi
-    keytool -gencrl -alias "$ca" "${store[@]}" -id 1 -validity 2 -file "$target/$ca.crl"
-    keytool -gencrl -alias "$ca" "${store[@]}" -id "$(serial "$child")" -file "$target/$ca-revoked.crl"
+    keytool -gencrl -alias "$ca" "${store[@]}" -id 1 -startdate -3H -validity 2 -file "$target/$ca.crl"
+    keytool -gencrl -alias "$ca" "${store[@]}" -id "$(serial "$child")" -startdate -2H -file "$target/$ca-revoked.crl"
+    keytool -gencrl -alias "$ca" "${store[@]}" -id 1 -startdate -1H -file "$target/$ca-new.crl"
     keytool -gencrl -alias "$ca" "${store[@]}" -id 1 -startdate -4d -validity 1 -file "$target/$ca-stale.crl"
 done
+# keytool의 번호 없는 목록과 같은 시험 CA로 번호가 있는 전체 목록도 발급합니다.
+keytool -importkeystore -srckeystore "$keys/test.p12" -srcalias issuer -srcstorepass:env BATCH_TEST_PIN \
+    -destkeystore "$keys/issuer.p12" -deststoretype PKCS12 -deststorepass:env BATCH_TEST_PIN
+openssl pkcs12 -in "$keys/issuer.p12" -passin env:BATCH_TEST_PIN -nocerts -nodes -out "$keys/issuer.key"
+openssl x509 -in "$target/issuer.cer" -inform DER -out "$keys/issuer.pem"
+touch "$keys/index"
+cat > "$keys/ca.cnf" <<EOF
+[ca]
+default_ca = fixture
+[fixture]
+database = $keys/index
+certificate = $keys/issuer.pem
+private_key = $keys/issuer.key
+crlnumber = $keys/number
+default_md = sha256
+default_crl_days = 2
+EOF
+now=$(date +%s)
+numbered() {
+    local issued
+    issued=$(perl -MPOSIX=strftime -e 'print strftime("%Y%m%d%H%M%SZ", gmtime($ARGV[0]))' "$((now - $2 * 60))")
+    printf '%02X\n' "$1" > "$keys/number"
+    openssl ca -config "$keys/ca.cnf" -gencrl -crl_lastupdate "$issued" -out "$keys/numbered.pem"
+    openssl crl -in "$keys/numbered.pem" -outform DER -out "$target/$3.crl"
+}
+numbered 10 90 number-10
+numbered 11 90 number-11
+numbered 9 60 number-lower
+numbered 11 60 number-conflict
+numbered 12 100 number-older
+numbered 12 30 number-12
+rm "$keys/issuer.key" "$keys/issuer.p12"
 trusted=$(shasum -a 256 "$target/fixture.cer" "$target/partner.cer" | cut -d ' ' -f 1 | paste -sd, -)
 for alias in other expired server missing unsafe; do
     jarsigner "${store[@]}" -signedjar "baseline/target/$alias.jar" "$customer" "$alias"

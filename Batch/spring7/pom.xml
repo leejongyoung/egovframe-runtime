@@ -31,6 +31,7 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <systemPropertyVariables>
+                        <egovframe.batch5.crl-state-dir>${project.build.directory}/crl-history</egovframe.batch5.crl-state-dir>
                         <http.proxyHost>127.0.0.1</http.proxyHost>
                         <http.proxyPort>${env.EGOV_TEST_CRL_PORT}</http.proxyPort>
                         <http.nonProxyHosts>localhost|127.*|[::1]</http.nonProxyHosts>

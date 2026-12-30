@@ -16,7 +16,9 @@ import java.net.URLClassLoader;
 
 import org.egovframe.rte.bat.item.DefaultItemXmlInitializer;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -34,6 +36,7 @@ class Batch5BinaryTest {
     static final String TRUSTED = "egovframe.batch5.trusted-signers";
     static final String CRL = "egovframe.batch5.crl-source";
     private static final String ISSUER = "egovframe.batch5.crl-issuer";
+    private static final String HISTORY = "egovframe.batch5.crl-state-dir";
     static final String PARTNER_CRL = CRL + ".partner";
     private static final String PARTNER_ISSUER = ISSUER + ".partner";
     private static final Path BASELINE = Path.of("baseline", "target", "test-classes");
@@ -43,6 +46,8 @@ class Batch5BinaryTest {
                 <constructor-arg value="org.springframework.batch.item.ItemProcessor"/>
             </bean>
             """;
+
+    private String previousHistory;
 
     private void load(GenericApplicationContext context, String definitions) {
         new DefaultItemXmlInitializer().initialize(context);
@@ -148,6 +153,20 @@ class Batch5BinaryTest {
         return BASELINE.resolveSibling(name + ".crl").toAbsolutePath();
     }
 
+    @BeforeEach
+    void isolateHistory(@TempDir Path directory) {
+        previousHistory = System.setProperty(HISTORY, directory.resolve("history").toString());
+    }
+
+    @AfterEach
+    void restoreHistory() {
+        if (previousHistory == null) {
+            System.clearProperty(HISTORY);
+        } else {
+            System.setProperty(HISTORY, previousHistory);
+        }
+    }
+
     // 명시적 로컬 설정은 기존 인수 사례에서만 사용합니다. Boot 재시작은 인증서 주소만 사용합니다.
     @BeforeAll
     static void localLists() {
@@ -177,6 +196,63 @@ class Batch5BinaryTest {
             System.setProperty(CRL, explicit);
             System.setProperty(TRUSTED, trusted);
         }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void requireIncreasingNumbersAndNondecreasingIssueTimes(@TempDir Path dir) throws Exception {
+        Path single = BASELINE.resolveSibling("single.jar");
+        String original = System.setProperty(CRL, list("number-10").toString());
+        try (var loader = processorLoader(single); var context = new GenericApplicationContext()) {
+            context.setClassLoader(loader);
+            load(context, LABEL);
+            ItemProcessor<String, String> processor = context.getBean("labels", ItemProcessor.class);
+            System.setProperty(CRL, list("number-11").toString());
+            assertThat(processor.process(" 서울 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:서울");
+            for (String name : new String[] {"number-10", "number-lower", "number-conflict", "number-older", "issuer-new"}) {
+                System.setProperty(CRL, list(name).toString());
+                rejectBeforeOutput(dir, single, SecurityException.class, "과거 CRL 재전송");
+            }
+            System.setProperty(CRL, list("number-12").toString());
+            assertThat(processor.process(" 부산 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:부산");
+        } finally {
+            System.setProperty(CRL, original);
+        }
+    }
+
+    @Test
+    void keepRevocationAcrossSourceAndContextChanges(@TempDir Path dir) throws Exception {
+        Path single = BASELINE.resolveSibling("single.jar");
+        String original = System.setProperty(CRL, list("revoked").toString());
+        try {
+            rejectBeforeOutput(dir, single, SecurityException.class, "폐기된 인증서");
+            System.clearProperty(CRL);
+            rejectBeforeOutput(dir, single, SecurityException.class, "과거 CRL 재전송");
+            System.setProperty(CRL, original);
+            rejectBeforeOutput(dir, single, SecurityException.class, "과거 CRL 재전송");
+        } finally {
+            System.setProperty(CRL, original);
+        }
+    }
+
+    @Test
+    void rejectDamagedMissingOrUnwritableHistory(@TempDir Path dir) throws Exception {
+        Path single = BASELINE.resolveSibling("single.jar");
+        try (var loader = processorLoader(single); var context = new GenericApplicationContext()) {
+            context.setClassLoader(loader);
+            load(context, LABEL);
+        }
+        Path state = Path.of(System.getProperty(HISTORY));
+        Path record;
+        try (var paths = Files.walk(state)) {
+            record = paths.filter(path -> path.getFileName().toString().equals("latest")).findFirst().orElseThrow();
+        }
+        Files.writeString(record, "invalid");
+        rejectBeforeOutput(dir, single, SecurityException.class, "CRL 이력이 손상");
+        Files.delete(record);
+        rejectBeforeOutput(dir, single, SecurityException.class, "기존 CRL 이력");
+        System.setProperty(HISTORY, Files.createFile(dir.resolve("not-a-directory")).toString());
+        rejectBeforeOutput(dir, single, java.nio.file.FileAlreadyExistsException.class, "폐기 여부를 확인할 수 없습니다");
     }
 
     @Test
