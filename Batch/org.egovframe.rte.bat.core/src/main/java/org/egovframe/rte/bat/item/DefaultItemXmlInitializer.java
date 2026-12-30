@@ -17,7 +17,6 @@ package org.egovframe.rte.bat.item;
 
 import org.egovframe.rte.bat.core.item.file.mapping.EgovDefaultLineMapper;
 import org.egovframe.rte.bat.core.item.file.transform.EgovFieldExtractor;
-import org.egovframe.rte.bat.core.item.file.transform.EgovFixedLengthTokenizer;
 import org.springframework.aop.scope.ScopedProxyUtils;
 import org.springframework.batch.infrastructure.item.database.JdbcCursorItemReader;
 import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
@@ -26,12 +25,14 @@ import org.springframework.batch.infrastructure.item.file.mapping.BeanWrapperFie
 import org.springframework.batch.infrastructure.item.file.mapping.DefaultLineMapper;
 import org.springframework.batch.infrastructure.item.file.transform.BeanWrapperFieldExtractor;
 import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineAggregator;
+import org.springframework.batch.infrastructure.item.file.transform.Range;
 import org.springframework.batch.infrastructure.item.file.transform.RangeArrayPropertyEditor;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.BeanDefinitionHolder;
 import org.springframework.beans.factory.config.RuntimeBeanReference;
 import org.springframework.beans.factory.config.TypedStringValue;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
+import org.springframework.beans.factory.support.GenericBeanDefinition;
 import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar;
@@ -53,14 +54,21 @@ public final class DefaultItemXmlInitializer
     @Override
     public void initialize(ConfigurableApplicationContext context) {
         // 일반 Spring 실행기와 자동 설정 이후 등록된 XML도 스텝 프록시 생성 전에 처리합니다.
-        context.addBeanFactoryPostProcessor(factory ->
-                adaptDefinitions(factory.getBeanDefinitionNames(), factory::getBeanDefinition));
+        context.addBeanFactoryPostProcessor(factory -> {
+            factory.registerCustomEditor(Range[].class, RangeArrayPropertyEditor.class);
+            adaptDefinitions(factory.getBeanDefinitionNames(), factory::getBeanDefinition);
+        });
     }
 
     private static void adaptDefinitions(String[] names, Function<String, BeanDefinition> lookup) {
+        var batch5 = new Batch5ItemDefinitions();
         for (String id : names) {
+            BeanDefinition bean = lookup.apply(id);
             if (id.endsWith(".reader") || id.endsWith(".writer")) {
-                adapt(id, lookup.apply(id));
+                adapt(id, bean);
+            }
+            if (bean instanceof GenericBeanDefinition definition && definition.getResource() != null) {
+                batch5.visitBeanDefinition(bean);
             }
         }
     }
@@ -135,17 +143,8 @@ public final class DefaultItemXmlInitializer
                     || !BeanWrapperFieldSetMapper.class.getName().equals(fields.getBeanClassName())) {
                 return;
             }
-        } else {
-            if (!EgovDefaultLineMapper.class.getName().equals(mapper.getBeanClassName())) {
-                return;
-            }
-            BeanDefinition tokenizer = nested(mapper.getPropertyValues().get("lineTokenizer"));
-            if (tokenizer != null && EgovFixedLengthTokenizer.class.getName().equals(tokenizer.getBeanClassName())
-                    && tokenizer.getPropertyValues().get("columns") instanceof TypedStringValue columns) {
-                var ranges = new RangeArrayPropertyEditor();
-                ranges.setAsText(columns.getValue());
-                tokenizer.getPropertyValues().add("columns", ranges.getValue());
-            }
+        } else if (!EgovDefaultLineMapper.class.getName().equals(mapper.getBeanClassName())) {
+            return;
         }
         var properties = bean.getPropertyValues();
         properties.removePropertyValue("resource");

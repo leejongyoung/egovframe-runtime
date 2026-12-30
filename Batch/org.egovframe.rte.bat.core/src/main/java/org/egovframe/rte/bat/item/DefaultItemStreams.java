@@ -16,8 +16,10 @@
 package org.egovframe.rte.bat.item;
 
 import org.springframework.aop.scope.ScopedProxyUtils;
+import org.springframework.batch.core.step.Step;
 import org.springframework.batch.infrastructure.item.ExecutionContext;
 import org.springframework.batch.infrastructure.item.ItemStreamException;
+import org.springframework.batch.infrastructure.item.ItemStreamSupport;
 import org.springframework.batch.infrastructure.item.database.JdbcCursorItemReader;
 import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
 import org.springframework.batch.infrastructure.item.file.FlatFileItemWriter;
@@ -26,6 +28,7 @@ import org.springframework.batch.infrastructure.item.file.transform.LineAggregat
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.core.ArgumentPreparedStatementSetter;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.util.ClassUtils;
 import org.springframework.util.ResourceUtils;
 
 import javax.sql.DataSource;
@@ -36,25 +39,55 @@ public final class DefaultItemStreams {
     private DefaultItemStreams() {
     }
 
-    // BeanNameAware 호출 이후, 파일을 열거나 커서를 이동하기 전에 이름을 결정합니다.
-    // 이전 이름을 복사하면 다음 재시작 때 오래된 위치가 남으므로 원래 키에 계속 기록합니다.
-    private static String checkpoint(ExecutionContext context, String name, String legacy, boolean writer) {
-        String found = null;
-        for (String prefix : new String[] {name, legacy, ScopedProxyUtils.getTargetBeanName(name)}) {
-            boolean position = context.containsKey(prefix + (writer ? ".current.count" : ".read.count"));
-            boolean extra = context.containsKey(prefix + (writer ? ".written" : ".read.count.max"));
-            if (!position && !extra) {
-                continue;
-            }
-            if (!position || (writer && !extra)) {
-                throw new ItemStreamException("불완전한 체크포인트: " + prefix);
+    // XML의 name은 빈 ID와 다를 수 있습니다. open에서 선택한 키를 다음 실행의 설정으로 재사용하지 않습니다.
+    private record Checkpoint(String id, String explicit) {
+        static Checkpoint fromBean(String beanName, ItemStreamSupport stream) {
+            String id = ScopedProxyUtils.isScopedTarget(beanName) ? ScopedProxyUtils.getOriginalBeanName(beanName) : beanName;
+            String name = stream.getName();
+            return new Checkpoint(id, ClassUtils.getShortName(stream.getClass()).equals(name) ? null : name);
+        }
+
+        String select(ExecutionContext context, String legacy, boolean writer, boolean saveState) {
+            String key = explicit != null ? explicit : id;
+            String scoped = ScopedProxyUtils.getTargetBeanName(id);
+            String found = null;
+            for (String prefix : new String[] {id, scoped, legacy, explicit}) {
+                if (prefix == null || prefix.equals(found)) {
+                    continue;
+                }
+                Object position = context.get(prefix + (writer ? ".current.count" : ".read.count"));
+                Object extra = context.get(prefix + (writer ? ".written" : ".read.count.max"));
+                if (position == null && extra == null) {
+                    continue;
+                }
+                boolean valid = writer
+                        ? position instanceof Long offset && offset >= 0 && extra instanceof Long lines && lines >= 0
+                        : position instanceof Integer count && count >= 0
+                                && (extra == null || extra instanceof Integer max && max >= count);
+                if (!valid) {
+                    throw new ItemStreamException("불완전한 체크포인트: " + prefix);
+                }
+                if (found != null) {
+                    throw new ItemStreamException("중복된 체크포인트: " + found + ", " + prefix);
+                }
+                found = prefix;
             }
             if (found != null) {
-                throw new ItemStreamException("중복된 체크포인트: " + found + ", " + prefix);
+                if (!saveState || (explicit != null && !explicit.equals(found))) {
+                    throw new ItemStreamException("저장 설정과 체크포인트가 일치하지 않습니다: " + key);
+                }
+                return found;
             }
-            found = prefix;
+            // 다른 스트림의 키를 추측하거나 기존 출력을 새 파일로 열지 않습니다.
+            if (context.containsKey(Step.STEP_TYPE_KEY) || context.entrySet().stream().anyMatch(entry -> {
+                String field = entry.getKey();
+                return field.endsWith(".read.count") || field.endsWith(".read.count.max")
+                        || field.endsWith(".current.count") || field.endsWith(".written");
+            })) {
+                throw new ItemStreamException("재시작할 체크포인트가 없습니다: " + key);
+            }
+            return key;
         }
-        return found == null ? name : found;
     }
 
     private static FileSystemResource file(String path) {
@@ -69,49 +102,92 @@ public final class DefaultItemStreams {
     }
 
     public static class FileReader<T> extends FlatFileItemReader<T> {
-        private final String name;
+        private Checkpoint checkpoint;
+
+        public FileReader(LineMapper<T> mapper) {
+            super(mapper);
+        }
 
         public FileReader(String path, LineMapper<T> mapper, String stepName) {
             super(file(path), mapper);
-            name = stepName + ".reader";
+            checkpoint = new Checkpoint(stepName + ".reader", null);
+        }
+
+        @Override
+        public void setBeanName(String name) {
+            if (checkpoint == null) {
+                checkpoint = Checkpoint.fromBean(name, this);
+            }
+            super.setBeanName(name);
         }
 
         @Override
         public void open(ExecutionContext context) {
-            setName(checkpoint(context, name, FlatFileItemReader.class.getSimpleName(), false));
+            setName(checkpoint.select(context, FlatFileItemReader.class.getSimpleName(), false, isSaveState()));
             super.open(context);
         }
     }
 
     public static class JdbcReader<T> extends JdbcCursorItemReader<T> {
-        private final String name;
+        private Checkpoint checkpoint;
+
+        public JdbcReader(DataSource dataSource, String sql, RowMapper<T> mapper) {
+            super(dataSource, sql, mapper);
+        }
 
         public JdbcReader(DataSource dataSource, String sql, RowMapper<T> mapper, String stepName, String[] params) {
             super(dataSource, sql, mapper);
-            name = stepName + ".reader";
+            checkpoint = new Checkpoint(stepName + ".reader", null);
             if (params.length > 0) {
                 setPreparedStatementSetter(new ArgumentPreparedStatementSetter(params));
             }
         }
 
         @Override
+        public void setBeanName(String name) {
+            if (checkpoint == null) {
+                checkpoint = Checkpoint.fromBean(name, this);
+            }
+            super.setBeanName(name);
+        }
+
+        @Override
         public void open(ExecutionContext context) {
-            setName(checkpoint(context, name, JdbcCursorItemReader.class.getSimpleName(), false));
+            setName(checkpoint.select(context, JdbcCursorItemReader.class.getSimpleName(), false, isSaveState()));
             super.open(context);
         }
     }
 
     public static class FileWriter<T> extends FlatFileItemWriter<T> {
-        private final String name;
+        private Checkpoint checkpoint;
+        private boolean saveState = true;
+
+        public FileWriter(LineAggregator<T> aggregator) {
+            super(aggregator);
+        }
 
         public FileWriter(String path, LineAggregator<T> aggregator, String stepName) {
             super(file(path), aggregator);
-            name = stepName + ".writer";
+            checkpoint = new Checkpoint(stepName + ".writer", null);
+        }
+
+        @Override
+        public void setBeanName(String name) {
+            if (checkpoint == null) {
+                checkpoint = Checkpoint.fromBean(name, this);
+            }
+            super.setBeanName(name);
+        }
+
+        @Override
+        public void setSaveState(boolean saveState) {
+            super.setSaveState(saveState);
+            this.saveState = saveState;
         }
 
         @Override
         public void open(ExecutionContext context) {
-            setName(checkpoint(context, name, FlatFileItemWriter.class.getSimpleName(), true));
+            setName(checkpoint.select(context, FlatFileItemWriter.class.getSimpleName(), true, saveState));
             super.open(context);
         }
     }

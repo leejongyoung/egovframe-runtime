@@ -285,6 +285,59 @@ class DefaultItemRestartTest {
     }
 
     @Test
+    void customNamesAndReferencedMappersSurviveTwoRepositoryRestarts() throws Exception {
+        legacyXml = new ClassPathResource("custom-batch5-files.xml", getClass());
+        prepare(CSV);
+        var first = run(true, null, "05");
+        Files.writeString(output, "미커밋", StandardOpenOption.APPEND);
+        var second = run(true, first, "07");
+        var step = CliConfig.repository(db).getLastStepExecution(second.getJobInstance(), STEP);
+        var state = step.getExecutionContext();
+        assertEquals(6, state.getInt("orders.in.read.count"));
+        assertEquals(6, state.getLong("orders.out.written"));
+        assertEquals(Files.size(output), state.getLong("orders.out.current.count"));
+        assertFalse(state.containsKey("transfer.reader.read.count"));
+        assertFalse(state.containsKey("transfer.writer.written"));
+        run(true, second, null);
+    }
+
+    @Test
+    void customXmlRefusesUnsafeRestartBeforeTouchingOutput() throws Exception {
+        legacyXml = new ClassPathResource("custom-batch5-files.xml", getClass());
+        prepare(CSV);
+        Files.write(output, lines);
+        var step = configuration();
+        StepSynchronizationManager.register(step);
+        try (var beans = new GenericApplicationContext()) {
+            new DefaultItemXmlInitializer().initialize(beans);
+            beans.getBeanFactory().registerScope("step", new StepScope());
+            new XmlBeanDefinitionReader(beans).loadBeanDefinitions(legacyXml);
+            beans.refresh();
+            var writer = beans.getBean("transfer.writer", ItemStreamWriter.class);
+            var disabled = beans.getBean("stateless", ItemStreamWriter.class);
+            var state = step.getExecutionContext();
+            state.putString("batch.stepType", "org.springframework.batch.core.step.tasklet.TaskletStep");
+            assertThrows(ItemStreamException.class, () -> disabled.open(state));
+            assertThrows(ItemStreamException.class, () -> writer.open(state));
+            state.putLong("transfer.writer.current.count", 0);
+            state.putLong("transfer.writer.written", 0);
+            assertThrows(ItemStreamException.class, () -> writer.open(state));
+            state.putLong("orders.out.current.count", 0);
+            state.putLong("orders.out.written", 0);
+            assertThrows(ItemStreamException.class, () -> writer.open(state));
+            state.remove("transfer.writer.current.count");
+            state.remove("transfer.writer.written");
+            state.putLong("orders.out.current.count", -1);
+            assertThrows(ItemStreamException.class, () -> writer.open(state));
+            state.remove("orders.out.current.count");
+            assertThrows(ItemStreamException.class, () -> writer.open(state));
+            assertEquals(lines, Files.readAllLines(output));
+        } finally {
+            StepSynchronizationManager.release();
+        }
+    }
+
+    @Test
     void oldXmlWithManualScopeRejectsConflictingPositionsBeforeOpeningFile() throws Exception {
         legacyXml = new ClassPathResource("legacy-delimitedFile.xml", getClass());
         prepare(CSV);

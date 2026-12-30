@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xmlns:aop="http://www.springframework.org/schema/aop"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans https://www.springframework.org/schema/beans/spring-beans.xsd
+                           http://www.springframework.org/schema/aop https://www.springframework.org/schema/aop/spring-aop.xsd">
+    <alias name="dataSource" alias="salesDb"/>
+    <bean id="cityColumn" class="org.springframework.jdbc.core.SingleColumnRowMapper"/>
+    <bean id="cities" class="org.springframework.batch.item.database.JdbcCursorItemReader" scope="step">
+        <aop:scoped-proxy proxy-target-class="false"/>
+        <property name="name" value="sales.cursor"/>
+        <property name="saveState" value="true"/>
+        <property name="dataSource" ref="salesDb"/>
+        <property name="sql" value="select city from (values (1,'서울'),(2,'부산'),(3,'대구'),(4,'인천')) t(id,city) order by id"/>
+        <property name="rowMapper" ref="cityColumn"/>
+        <property name="fetchSize" value="2"/>
+    </bean>
+    <bean id="receipts" class="org.egovframe.transition.ReceiptWriter" scope="step">
+        <aop:scoped-proxy proxy-target-class="false"/>
+        <constructor-arg>
+            <bean class="org.springframework.batch.item.support.CompositeItemWriter">
+                <property name="delegates">
+                    <list>
+                        <bean class="org.springframework.batch.item.file.FlatFileItemWriter">
+                            <property name="name" value="sales.output"/>
+                            <property name="saveState" value="true"/>
+                            <property name="resource" value="file:#{jobParameters['output']}"/>
+                            <property name="encoding" value="UTF-8"/>
+                            <property name="lineAggregator">
+                                <bean class="org.springframework.batch.item.file.transform.PassThroughLineAggregator"/>
+                            </property>
+                        </bean>
+                    </list>
+                </property>
+            </bean>
+        </constructor-arg>
+    </bean>
+</beans>

@@ -29,7 +29,7 @@ import org.springframework.integration.dsl.IntegrationFlow;
 @ImportResource({"classpath:legacy-batch6-cursor.xml", "classpath:legacy-files.xml"})
 class Candidate {
     @Configuration(proxyBeanMethods = false)
-    @ImportResource("classpath:legacy-cursor.xml")
+    @ImportResource({"classpath:legacy-cursor.xml", "classpath:custom-batch5.xml"})
     static class LegacyBatch5 {
     }
 

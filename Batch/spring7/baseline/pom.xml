@@ -16,6 +16,14 @@
         <maven.compiler.release>17</maven.compiler.release>
         <spring-batch.version>5.2.6</spring-batch.version>
     </properties>
+    <build>
+        <testResources>
+            <testResource>
+                <directory>../src/test/resources</directory>
+                <includes><include>custom-batch5.xml</include></includes>
+            </testResource>
+        </testResources>
+    </build>
     <dependencies>
         <dependency>
             <groupId>org.springframework.batch</groupId>
