@@ -9,7 +9,8 @@ const client = new DefaultArtifactClient()
 if (mode === 'publish') {
   await client.uploadArtifact(name, [file], dirname(file), { retentionDays: 1 })
 } else if (mode === 'receive') {
-  const initial = ['segment-0.json', 'sync-ready.json'].includes(basename(file))
+  // Either host can still be queued at startup. Never extend an in-flight transaction.
+  const initial = ['segment-0.json', 'sync-ready.json', 'synced-ready.json'].includes(basename(file))
   const deadline = Date.now() + (initial ? 840000 : 80000)
   while (true) {
     try {

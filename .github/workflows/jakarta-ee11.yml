@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   recorder:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
@@ -61,7 +61,7 @@ jobs:
           if-no-files-found: error
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       CHANNEL: log-${{ matrix.boot }}-jdk${{ matrix.java }}
     strategy:
