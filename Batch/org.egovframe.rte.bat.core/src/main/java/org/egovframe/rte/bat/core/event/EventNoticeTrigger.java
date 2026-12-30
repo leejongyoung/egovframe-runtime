@@ -15,8 +15,8 @@
  */
 package org.egovframe.rte.bat.core.event;
 
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.step.StepExecution;
 
 /**
  * 이벤트 알림을 위해 invoke 메소드를 파라미터 타입별로 정의한 인터페이스

@@ -6,8 +6,8 @@ import org.mybatis.spring.SqlSessionFactoryBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
+import org.springframework.jdbc.datasource.init.DataSourceInitializer;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 
 import javax.sql.DataSource;
 
@@ -15,11 +15,11 @@ import javax.sql.DataSource;
 public class MybatisConfig {
 
     @Bean
-    public DataSource dataSource() {
-        return new EmbeddedDatabaseBuilder()
-                .setType(EmbeddedDatabaseType.HSQL)
-                .addScript("classpath:/META-INF/testdata/testdb_mybatis.script")
-                .build();
+    public DataSourceInitializer mybatisTestData(DataSource dataSource) {
+        DataSourceInitializer initializer = new DataSourceInitializer();
+        initializer.setDataSource(dataSource);
+        initializer.setDatabasePopulator(new ResourceDatabasePopulator(new ClassPathResource("META-INF/testdata/testdb_mybatis.script")));
+        return initializer;
     }
 
     @Bean
@@ -31,7 +31,7 @@ public class MybatisConfig {
     }
 
     @Bean
-    public MapperConfigurer mapperConfigurer() {
+    public static MapperConfigurer mapperConfigurer() {
         MapperConfigurer configurer = new MapperConfigurer();
         configurer.setBasePackage("org.egovframe.rte.bat.mapper");
         return configurer;

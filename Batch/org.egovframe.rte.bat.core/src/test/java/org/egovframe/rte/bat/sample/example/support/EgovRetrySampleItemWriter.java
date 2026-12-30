@@ -2,7 +2,7 @@ package org.egovframe.rte.bat.sample.example.support;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.batch.item.ItemWriter;
+import org.springframework.batch.infrastructure.item.ItemWriter;
 
 import java.util.List;
 

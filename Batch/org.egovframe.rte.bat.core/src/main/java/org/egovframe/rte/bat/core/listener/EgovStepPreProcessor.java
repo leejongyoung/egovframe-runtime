@@ -15,7 +15,7 @@
  */
 package org.egovframe.rte.bat.core.listener;
 
-import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.core.listener.StepListenerSupport;
 
 /**
@@ -36,7 +36,7 @@ public class EgovStepPreProcessor<T, S> extends StepListenerSupport<T, S> {
 
     /**
      * Step 수행 이전에 호출되는 부분
-     * org.springframework.batch.core.StepExecutionListener#beforeStep(org.
+     * org.springframework.batch.core.listener.StepExecutionListener#beforeStep(org.
      * springframework.batch.core.StepExecution)
      */
     public void beforeStep(StepExecution stepExecution) {

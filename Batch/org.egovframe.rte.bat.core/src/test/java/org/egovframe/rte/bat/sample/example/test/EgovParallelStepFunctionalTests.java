@@ -3,14 +3,17 @@ package org.egovframe.rte.bat.sample.example.test;
 import org.egovframe.rte.bat.config.jobs.ParallelStep;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.batch.core.BatchStatus;
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.JobParameters;
-import org.springframework.batch.core.JobParametersBuilder;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.job.parameters.JobParametersBuilder;
 import org.springframework.batch.test.JobLauncherTestUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
+
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -33,6 +36,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 @ContextConfiguration(classes = {ParallelStep.class})
 public class EgovParallelStepFunctionalTests {
 
+    @TempDir
+    Path outputDir;
+
     @Autowired
     private JobLauncherTestUtils jobLauncherTestUtils;
 
@@ -50,10 +56,10 @@ public class EgovParallelStepFunctionalTests {
      */
     protected JobParameters getUniqueJobParameters() {
         return new JobParametersBuilder().addString("inputFile", "META-INF/spring/delimited.csv")
-                .addString("outputFile1", "./target/test-outputs/parallelStep/delimitedOutput1.csv")
-                .addString("outputFile2", "./target/test-outputs/parallelStep/delimitedOutput2.csv")
-                .addString("outputFile3", "./target/test-outputs/parallelStep/delimitedOutput3.csv")
-                .addString("outputFile4", "./target/test-outputs/parallelStep/delimitedOutput4.csv")
+                .addString("outputFile1", outputDir.resolve("delimitedOutput1.csv").toString())
+                .addString("outputFile2", outputDir.resolve("delimitedOutput2.csv").toString())
+                .addString("outputFile3", outputDir.resolve("delimitedOutput3.csv").toString())
+                .addString("outputFile4", outputDir.resolve("delimitedOutput4.csv").toString())
                 .addLong("timestamp", System.currentTimeMillis())
                 .toJobParameters();
     }

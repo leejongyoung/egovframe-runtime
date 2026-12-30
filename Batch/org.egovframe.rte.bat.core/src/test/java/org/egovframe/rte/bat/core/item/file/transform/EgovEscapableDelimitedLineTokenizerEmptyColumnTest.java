@@ -3,7 +3,7 @@ package org.egovframe.rte.bat.core.item.file.transform;
 import org.egovframe.rte.bat.core.item.file.mapping.EgovObjectMapper;
 import org.egovframe.rte.bat.mapper.EmpVO2;
 import org.junit.jupiter.api.Test;
-import org.springframework.batch.item.file.transform.DelimitedLineTokenizer;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineTokenizer;
 
 import java.util.Arrays;
 import java.util.List;

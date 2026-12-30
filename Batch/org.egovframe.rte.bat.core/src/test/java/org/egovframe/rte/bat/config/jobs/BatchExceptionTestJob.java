@@ -7,16 +7,16 @@ import org.egovframe.rte.bat.core.item.file.transform.EgovDelimitedLineTokenizer
 import org.egovframe.rte.bat.core.item.file.transform.EgovFieldExtractor;
 import org.egovframe.rte.bat.exception.CustomerCreditIncreaseProcessor;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCredit;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.Step;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.step.Step;
 import org.springframework.batch.core.configuration.annotation.StepScope;
 import org.springframework.batch.core.job.builder.JobBuilder;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
-import org.springframework.batch.item.ItemProcessor;
-import org.springframework.batch.item.file.FlatFileItemReader;
-import org.springframework.batch.item.file.FlatFileItemWriter;
-import org.springframework.batch.item.file.transform.DelimitedLineAggregator;
+import org.springframework.batch.infrastructure.item.ItemProcessor;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemWriter;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineAggregator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -58,7 +58,8 @@ public class BatchExceptionTestJob {
     @Bean
     public Step delimitedToDelimitedStep() throws Exception {
         return new StepBuilder("delimitedToDelimitedStep", jobRepository)
-                .<CustomerCredit, CustomerCredit>chunk(2, transactionManager)
+                .<CustomerCredit, CustomerCredit>chunk(2)
+                .transactionManager(transactionManager)
                 .reader(delimitedItemReader(null))  // job parameter 바인딩
                 .processor(itemProcessor())
                 .writer(delimitedItemWriter())
@@ -72,9 +73,6 @@ public class BatchExceptionTestJob {
     @StepScope
     public FlatFileItemReader<CustomerCredit> delimitedItemReader(
             @Value("#{jobParameters['inputFile']}") String inputFile) throws Exception {
-        FlatFileItemReader<CustomerCredit> reader = new FlatFileItemReader<>();
-        reader.setResource(new ClassPathResource(inputFile));
-
         EgovDelimitedLineTokenizer tokenizer = new EgovDelimitedLineTokenizer();
         tokenizer.setDelimiter(",");
 
@@ -87,8 +85,7 @@ public class BatchExceptionTestJob {
         lineMapper.setLineTokenizer(tokenizer);
         lineMapper.setObjectMapper(objectMapper);
 
-        reader.setLineMapper(lineMapper);
-        return reader;
+        return new FlatFileItemReader<>(new ClassPathResource(inputFile), lineMapper);
     }
 
     /**
@@ -105,10 +102,7 @@ public class BatchExceptionTestJob {
     @Bean
     @StepScope
     public FlatFileItemWriter<CustomerCredit> delimitedItemWriter() {
-        FlatFileItemWriter<CustomerCredit> writer = new FlatFileItemWriter<>();
-
         String timestamp = new SimpleDateFormat("yyyyMMddHHmmssSS").format(new Date());
-        writer.setResource(new FileSystemResource("target/test-outputs/csvOutput_" + timestamp + ".txt"));
 
         DelimitedLineAggregator<CustomerCredit> aggregator = new DelimitedLineAggregator<>();
         aggregator.setDelimiter(",");
@@ -117,8 +111,7 @@ public class BatchExceptionTestJob {
         extractor.setNames(new String[]{"name", "credit"});
         aggregator.setFieldExtractor(extractor);
 
-        writer.setLineAggregator(aggregator);
-        return writer;
+        return new FlatFileItemWriter<>(new FileSystemResource("target/test-outputs/csvOutput_" + timestamp + ".txt"), aggregator);
     }
 
 }

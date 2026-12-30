@@ -35,7 +35,6 @@ public class MdcAuditingConfiguration {
 	@Bean
 	public LocalContainerEntityManagerFactoryBean entityManagerFactory(DataSource dataSource) {
 		HibernateJpaVendorAdapter vendorAdapter = new HibernateJpaVendorAdapter();
-		vendorAdapter.setDatabasePlatform("org.hibernate.dialect.HSQLDialect");
 		vendorAdapter.setGenerateDdl(true);
 
 		Properties properties = new Properties();
@@ -46,8 +45,6 @@ public class MdcAuditingConfiguration {
 		emf.setPackagesToScan("org.egovframe.rte.psl.data.jpa.crud");
 		emf.setJpaVendorAdapter(vendorAdapter);
 		emf.setJpaProperties(properties);
-		// JPA 3.2 API 유입 시 Hibernate SessionFactory 의 SchemaManager 시그니처 충돌 회피 (JpaConfiguration 과 동일)
-		emf.setEntityManagerFactoryInterface(EntityManagerFactory.class);
 		return emf;
 	}
 

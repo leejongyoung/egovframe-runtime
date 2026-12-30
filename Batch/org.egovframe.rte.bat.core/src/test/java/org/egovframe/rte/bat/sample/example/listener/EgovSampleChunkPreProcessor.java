@@ -4,6 +4,7 @@ import org.egovframe.rte.bat.core.listener.EgovChunkPreProcessor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.batch.core.scope.context.ChunkContext;
+import org.springframework.batch.infrastructure.item.Chunk;
 
 /**
  * 청크단계 이전에 호출되는 리스너 클래스
@@ -29,6 +30,11 @@ public class EgovSampleChunkPreProcessor extends EgovChunkPreProcessor {
     @Override
     public void beforeChunk(ChunkContext context) {
         LOGGER.debug("### EgovSampleChunkPreProcessor beforeChunk()...");
+    }
+
+    @Override
+    public void beforeChunk(Chunk<Object> chunk) {
+        LOGGER.debug("### EgovSampleChunkPreProcessor beforeChunk(): {} items", chunk.size());
     }
 
 }

@@ -15,8 +15,9 @@
  */
 package org.egovframe.rte.bat.core.listener;
 
-import org.springframework.batch.core.listener.ChunkListenerSupport;
+import org.springframework.batch.core.listener.ChunkListener;
 import org.springframework.batch.core.scope.context.ChunkContext;
+import org.springframework.batch.infrastructure.item.Chunk;
 
 /**
  * Chunk 단계 이전에 호출되는 메소드를 갖고 있는 클래스
@@ -32,7 +33,7 @@ import org.springframework.batch.core.scope.context.ChunkContext;
  * </pre>
  * @since 2012.06.27
  */
-public class EgovChunkPreProcessor extends ChunkListenerSupport {
+public class EgovChunkPreProcessor implements ChunkListener<Object, Object> {
 
     /**
      * Chunk 수행 이전에 호출되는 부분
@@ -42,11 +43,15 @@ public class EgovChunkPreProcessor extends ChunkListenerSupport {
         beforeChunk();
     }
 
+    @Override
+    public void beforeChunk(Chunk<Object> chunk) {
+        beforeChunk();
+    }
+
     /**
      * Chunk 수행 이전에 호출되는 부분
      *
-     * @deprecated 프레임워크는 ChunkContext 시그니처만 호출한다. 기존 재정의 호환을 위해
-     * {@link #beforeChunk(ChunkContext)} 에서 호출하며, 신규 코드는 {@link #beforeChunk(ChunkContext)} 를 재정의한다.
+     * @deprecated 새 청크 단계에서는 {@link #beforeChunk(Chunk)}를 재정의하세요.
      */
     @Deprecated
     public void beforeChunk() {

@@ -16,7 +16,7 @@
 package org.egovframe.rte.bat.core.item.file.mapping;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.batch.item.file.transform.IncorrectTokenCountException;
+import org.springframework.batch.infrastructure.item.file.transform.IncorrectTokenCountException;
 
 import java.util.Arrays;
 

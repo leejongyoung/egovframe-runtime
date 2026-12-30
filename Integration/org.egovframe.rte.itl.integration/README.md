@@ -2,8 +2,8 @@
 
 **시스템 간 연계(Integration)** 메타데이터·메시지·타입 로더를 **Hibernate ORM**과 결합해 제공합니다. 기관·서비스·레코드 타입 정의를 DB에서 로딩하고, 형식화된 메시지(`TypedMessage` 등)와 통합 컨텍스트로 연계 서비스를 표현합니다.
 
-- **Artifact**: `org.egovframe.rte:egovframe-rte-itl-integration:5.1.0`
-- **Runtime**: Java 17 / Spring Framework 6.x / Hibernate ORM
+- **Artifact**: `org.egovframe.rte:egovframe-rte-itl-integration:5.1.0-spring7-SNAPSHOT`
+- **Runtime**: Java 17 / Spring Framework 7.x / Hibernate ORM 7.x
 - **의존**: `egovframe-rte-fdl-logging`
 
 ---
@@ -58,19 +58,9 @@ org/egovframe/rte/itl/integration/
 
 ---
 
-## 빌드
+## 빌드와 테스트
 
-```bash
-# 이 모듈 디렉터리에서 실행
-mvn clean package
-```
-
-## 테스트
-
-```bash
-# 단위/통합 테스트 실행
-mvn test
-```
+[Spring 7 모듈 빌드와 테스트](../../Batch/org.egovframe.rte.bat.core/README.md#빌드와-테스트)에서 기존 메타데이터 DAO·서비스 테스트와 PostgreSQL 채널 연동을 함께 실행합니다.
 
 ## 최소 설정 예시
 
@@ -78,7 +68,7 @@ mvn test
 <dependency>
   <groupId>org.egovframe.rte</groupId>
   <artifactId>egovframe-rte-itl-integration</artifactId>
-  <version>5.1.0</version>
+  <version>5.1.0-spring7-SNAPSHOT</version>
 </dependency>
 ```
 

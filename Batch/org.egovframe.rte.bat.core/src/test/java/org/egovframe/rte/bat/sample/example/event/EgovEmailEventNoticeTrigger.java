@@ -5,8 +5,8 @@ import jakarta.mail.PasswordAuthentication;
 import org.egovframe.rte.bat.core.event.EgovEventNoticeTrigger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.step.StepExecution;
 
 /**
  * 이벤트 알림을 위한 전자우편을 발송하는 클래스

@@ -4,7 +4,7 @@ import org.egovframe.rte.bat.config.jobs.JdbcCursorIoJob;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCredit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.batch.item.ItemReader;
+import org.springframework.batch.infrastructure.item.ItemReader;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ContextConfiguration;

@@ -16,7 +16,7 @@
 package org.egovframe.rte.bat.core.listener;
 
 import org.springframework.batch.core.ExitStatus;
-import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.core.listener.StepListenerSupport;
 
 /**
@@ -37,7 +37,7 @@ public class EgovStepPostProcessor<T, S> extends StepListenerSupport<T, S> {
 
     /**
      * Step 수행 이후에 호출되는 부분
-     * org.springframework.batch.core.StepExecutionListener#afterStep(org.
+     * org.springframework.batch.core.listener.StepExecutionListener#afterStep(org.
      * springframework.batch.core.StepExecution)
      */
     public ExitStatus afterStep(StepExecution stepExecution) {

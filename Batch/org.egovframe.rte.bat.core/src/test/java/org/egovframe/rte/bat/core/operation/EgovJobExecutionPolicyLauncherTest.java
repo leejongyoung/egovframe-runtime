@@ -2,12 +2,13 @@ package org.egovframe.rte.bat.core.operation;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.batch.core.BatchStatus;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.JobParameters;
-import org.springframework.batch.core.explore.support.SimpleJobExplorer;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.JobInstance;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.repository.explore.support.SimpleJobExplorer;
 import org.springframework.batch.core.launch.JobLauncher;
-import org.springframework.batch.core.repository.JobExecutionAlreadyRunningException;
+import org.springframework.batch.core.launch.JobExecutionAlreadyRunningException;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
@@ -35,7 +36,7 @@ public class EgovJobExecutionPolicyLauncherTest {
         }
 
         void addRunning(String jobName, long executionId, LocalDateTime lastUpdated) {
-            JobExecution execution = new JobExecution(executionId);
+            JobExecution execution = new JobExecution(executionId, new JobInstance(executionId, jobName), new JobParameters());
             execution.setStatus(BatchStatus.STARTED);
             execution.setLastUpdated(lastUpdated);
             running.computeIfAbsent(jobName, key -> new HashSet<>()).add(execution);
@@ -59,7 +60,7 @@ public class EgovJobExecutionPolicyLauncherTest {
         @Override
         public JobExecution run(Job job, JobParameters jobParameters) {
             invocations.incrementAndGet();
-            return new JobExecution(999L);
+            return new JobExecution(999L, new JobInstance(999L, job.getName()), jobParameters);
         }
     }
 

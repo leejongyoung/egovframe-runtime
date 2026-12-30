@@ -2,9 +2,10 @@ package org.egovframe.rte.bat.item;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.JobParametersBuilder;
-import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.JobInstance;
+import org.springframework.batch.core.job.parameters.JobParametersBuilder;
+import org.springframework.batch.core.step.StepExecution;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -60,7 +61,8 @@ public class DefaultItemGuidanceKeyTest {
         for (Map.Entry<String, String> entry : jobParameters.entrySet()) {
             builder.addString(entry.getKey(), entry.getValue());
         }
-        return new JobExecution(1L, builder.toJobParameters()).createStepExecution(STEP_NAME);
+        JobExecution job = new JobExecution(1L, new JobInstance(1L, "guidance"), builder.toJobParameters());
+        return new StepExecution(1L, STEP_NAME, job);
     }
 
     /** 안내문에 적힌 'key=value' 를 그대로 Job 파라미터로 만든다. */

@@ -6,7 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.batch.core.BatchStatus;
-import org.springframework.batch.core.JobExecution;
+import org.springframework.batch.core.job.JobExecution;
 import org.springframework.batch.core.configuration.JobRegistry;
 import org.springframework.batch.test.JobLauncherTestUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +16,7 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.jdbc.JdbcTestUtils;
 
 import javax.sql.DataSource;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -74,7 +75,8 @@ public class EgovLogManagementFunctionalTests {
         assertEquals(BatchStatus.COMPLETED, jobExecution.getStatus());
 
         // Registry : Job 정보에 대한 로그기록
-        assertEquals("[logManagementJob]", jobRegistry.getJobNames().toString());
+        assertEquals(List.of("logManagementJob"), List.copyOf(jobRegistry.getJobNames()));
+        assertEquals(jobLauncherTestUtils.getJob(), jobRegistry.getJob("logManagementJob"));
 
         // DB : ERROR_LOG 테이블의 로그 수
         assertEquals(1, JdbcTestUtils.countRowsInTable(jdbcTemplate, "ERROR_LOG"));

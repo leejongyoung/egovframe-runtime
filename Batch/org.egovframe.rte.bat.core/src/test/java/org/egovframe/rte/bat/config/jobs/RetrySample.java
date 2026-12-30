@@ -6,15 +6,12 @@ import org.egovframe.rte.bat.sample.domain.trade.Trade;
 import org.egovframe.rte.bat.sample.example.support.EgovRetrySampleItemWriter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.Step;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.step.Step;
 import org.springframework.batch.core.job.builder.JobBuilder;
-import org.springframework.batch.core.launch.JobLauncher;
-import org.springframework.batch.core.launch.support.TaskExecutorJobLauncher;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
-import org.springframework.batch.item.Chunk;
-import org.springframework.batch.test.JobLauncherTestUtils;
+import org.springframework.batch.infrastructure.item.Chunk;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -39,12 +36,13 @@ public class RetrySample {
     @Bean
     public Step retryStep() {
         return new StepBuilder("step1", jobRepository)
-                .<Trade, Trade>chunk(1, transactionManager)
+                .<Trade, Trade>chunk(1)
+                .transactionManager(transactionManager)
                 .reader(itemGenerator())
                 .writer(itemWriter())
                 .faultTolerant()
                 .retry(Exception.class)
-                .retryLimit(3)
+                .retryLimit(2)
                 .build();
     }
 
@@ -72,23 +70,6 @@ public class RetrySample {
                 super.write(chunk.getItems());
             }
         };
-    }
-
-    @Bean
-    public JobLauncher jobLauncher() throws Exception {
-        TaskExecutorJobLauncher jobLauncher = new TaskExecutorJobLauncher();
-        jobLauncher.setJobRepository(jobRepository);
-        jobLauncher.afterPropertiesSet();
-        return jobLauncher;
-    }
-
-    @Bean
-    public JobLauncherTestUtils jobLauncherTestUtils() throws Exception {
-        JobLauncherTestUtils testUtils = new JobLauncherTestUtils();
-        testUtils.setJobLauncher(jobLauncher());
-        testUtils.setJob(retrySampleJob());
-        testUtils.setJobRepository(jobRepository);
-        return testUtils;
     }
 
 }

@@ -8,15 +8,15 @@ import org.egovframe.rte.bat.core.item.file.transform.EgovFieldExtractor;
 import org.egovframe.rte.bat.core.step.TaskletCreateDataStep;
 import org.egovframe.rte.bat.core.step.TaskletDeleteStep;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCredit;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.Step;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.step.Step;
 import org.springframework.batch.core.job.builder.JobBuilder;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
 import org.springframework.batch.core.step.tasklet.Tasklet;
-import org.springframework.batch.item.file.FlatFileItemReader;
-import org.springframework.batch.item.file.FlatFileItemWriter;
-import org.springframework.batch.item.file.transform.DelimitedLineAggregator;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemWriter;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineAggregator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -67,9 +67,6 @@ public class DelimitedToDelimitedJobDeleteStep {
      */
     @Bean
     public FlatFileItemReader<CustomerCredit> itemReader() {
-        FlatFileItemReader<CustomerCredit> reader = new FlatFileItemReader<>();
-        reader.setResource(new ClassPathResource("META-INF/spring/delete/csvData.csv"));
-
         EgovDelimitedLineTokenizer tokenizer = new EgovDelimitedLineTokenizer();
         tokenizer.setDelimiter(",");
 
@@ -87,8 +84,7 @@ public class DelimitedToDelimitedJobDeleteStep {
         lineMapper.setLineTokenizer(tokenizer);
         lineMapper.setObjectMapper(objectMapper);
 
-        reader.setLineMapper(lineMapper);
-        return reader;
+        return new FlatFileItemReader<>(new ClassPathResource("META-INF/spring/delete/csvData.csv"), lineMapper);
     }
 
     /**
@@ -96,9 +92,7 @@ public class DelimitedToDelimitedJobDeleteStep {
      */
     @Bean
     public FlatFileItemWriter<CustomerCredit> itemWriter() {
-        FlatFileItemWriter<CustomerCredit> writer = new FlatFileItemWriter<>();
         String timestamp = new SimpleDateFormat("yyyyMMddHHmmssSS").format(new Date());
-        writer.setResource(new FileSystemResource("./target/csvOutput_DeleteStep_" + timestamp + ".csv"));
 
         DelimitedLineAggregator<CustomerCredit> aggregator = new DelimitedLineAggregator<>();
         aggregator.setDelimiter(",");
@@ -112,8 +106,7 @@ public class DelimitedToDelimitedJobDeleteStep {
         }
         aggregator.setFieldExtractor(extractor);
 
-        writer.setLineAggregator(aggregator);
-        return writer;
+        return new FlatFileItemWriter<>(new FileSystemResource("./target/csvOutput_DeleteStep_" + timestamp + ".csv"), aggregator);
     }
 
     /**
@@ -142,7 +135,8 @@ public class DelimitedToDelimitedJobDeleteStep {
     @Bean
     public Step itemReaderWriterStep() {
         return new StepBuilder("stepDelimitedToDelimitedJob-DeleteStep-ItemReaderWriter", jobRepository)
-                .<CustomerCredit, CustomerCredit>chunk(2, transactionManager)
+                .<CustomerCredit, CustomerCredit>chunk(2)
+                .transactionManager(transactionManager)
                 .reader(itemReader())
                 .writer(itemWriter())
                 .build();
@@ -162,9 +156,7 @@ public class DelimitedToDelimitedJobDeleteStep {
      */
     @Bean(name = "delimitedToDelimitedJob-CreateData-delimitedItemWriter")
     public FlatFileItemWriter<CustomerCredit> createDataItemWriter() {
-        FlatFileItemWriter<CustomerCredit> writer = new FlatFileItemWriter<>();
         String timestamp = new SimpleDateFormat("yyyyMMddHHmmssSS").format(new Date());
-        writer.setResource(new FileSystemResource("./target/test-outputs/createData_" + timestamp + ".csv"));
 
         DelimitedLineAggregator<CustomerCredit> aggregator = new DelimitedLineAggregator<>();
         aggregator.setDelimiter(",");
@@ -178,8 +170,7 @@ public class DelimitedToDelimitedJobDeleteStep {
         }
         aggregator.setFieldExtractor(extractor);
 
-        writer.setLineAggregator(aggregator);
-        return writer;
+        return new FlatFileItemWriter<>(new FileSystemResource("./target/test-outputs/createData_" + timestamp + ".csv"), aggregator);
     }
 
 }

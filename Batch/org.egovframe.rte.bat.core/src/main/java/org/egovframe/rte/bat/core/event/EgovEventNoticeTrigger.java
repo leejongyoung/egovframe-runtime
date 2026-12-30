@@ -15,8 +15,8 @@
  */
 package org.egovframe.rte.bat.core.event;
 
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.step.StepExecution;
 
 /**
  * EventNoticeTrigger 인터페이스를 최소한으로 구현한 클래스

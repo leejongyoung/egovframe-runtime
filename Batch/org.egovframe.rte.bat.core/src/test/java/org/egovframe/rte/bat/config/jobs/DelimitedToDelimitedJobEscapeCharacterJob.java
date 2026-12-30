@@ -6,15 +6,15 @@ import org.egovframe.rte.bat.core.item.file.mapping.EgovObjectMapper;
 import org.egovframe.rte.bat.core.item.file.transform.EgovEscapableDelimitedLineTokenizer;
 import org.egovframe.rte.bat.core.item.file.transform.EgovFieldExtractor;
 import org.egovframe.rte.bat.domain.CustomerCredit;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.Step;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.step.Step;
 import org.springframework.batch.core.configuration.annotation.StepScope;
 import org.springframework.batch.core.job.builder.JobBuilder;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
-import org.springframework.batch.item.file.FlatFileItemReader;
-import org.springframework.batch.item.file.FlatFileItemWriter;
-import org.springframework.batch.item.file.transform.DelimitedLineAggregator;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemWriter;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineAggregator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -45,9 +45,6 @@ public class DelimitedToDelimitedJobEscapeCharacterJob {
     @Bean
     @StepScope
     public FlatFileItemReader<CustomerCredit> delimitedItemReader() {
-        FlatFileItemReader<CustomerCredit> reader = new FlatFileItemReader<>();
-        reader.setResource(new FileSystemResource("./src/test/resources/org/egovframe/data/input/csvDataEscapeCharacter.csv"));
-
         EgovEscapableDelimitedLineTokenizer tokenizer = new EgovEscapableDelimitedLineTokenizer();
         tokenizer.setDelimiter(",");
 
@@ -64,8 +61,7 @@ public class DelimitedToDelimitedJobEscapeCharacterJob {
         lineMapper.setLineTokenizer(tokenizer);
         lineMapper.setObjectMapper(objectMapper);
 
-        reader.setLineMapper(lineMapper);
-        return reader;
+        return new FlatFileItemReader<>(new FileSystemResource("./src/test/resources/org/egovframe/data/input/csvDataEscapeCharacter.csv"), lineMapper);
     }
 
     /**
@@ -74,11 +70,7 @@ public class DelimitedToDelimitedJobEscapeCharacterJob {
     @Bean
     @StepScope
     public FlatFileItemWriter<CustomerCredit> delimitedItemWriter() {
-        FlatFileItemWriter<CustomerCredit> writer = new FlatFileItemWriter<>();
-
         String timestamp = new SimpleDateFormat("yyyyMMddHHmmssSS").format(new Date());
-        writer.setResource(new FileSystemResource("./target/csvOutput_EscapeCharacter_" + timestamp + ".csv"));
-        writer.setShouldDeleteIfExists(true);
 
         DelimitedLineAggregator<CustomerCredit> aggregator = new DelimitedLineAggregator<>();
         aggregator.setDelimiter(",");
@@ -92,14 +84,16 @@ public class DelimitedToDelimitedJobEscapeCharacterJob {
         }
         aggregator.setFieldExtractor(extractor);
 
-        writer.setLineAggregator(aggregator);
+        FlatFileItemWriter<CustomerCredit> writer = new FlatFileItemWriter<>(new FileSystemResource("./target/csvOutput_EscapeCharacter_" + timestamp + ".csv"), aggregator);
+        writer.setShouldDeleteIfExists(true);
         return writer;
     }
 
     @Bean
     public Step delimitedToDelimitedStep() {
         return new StepBuilder("delimitedToDelimitedStep-EscapeCharacter", jobRepository)
-                .<CustomerCredit, CustomerCredit>chunk(1000, transactionManager)
+                .<CustomerCredit, CustomerCredit>chunk(1000)
+                .transactionManager(transactionManager)
                 .reader(delimitedItemReader())
                 .writer(delimitedItemWriter())
                 .build();

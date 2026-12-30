@@ -4,6 +4,7 @@ import org.egovframe.rte.bat.core.listener.EgovChunkPostProcessor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.batch.core.scope.context.ChunkContext;
+import org.springframework.batch.infrastructure.item.Chunk;
 
 /**
  * 청크단계 이후에 호출되는 프로세서 클래스
@@ -30,6 +31,11 @@ public class EgovSampleChunkPostProcessor extends EgovChunkPostProcessor {
     @Override
     public void afterChunk(ChunkContext context) {
         LOGGER.debug("### EgovSampleChunkPostProcessor afterChunk()...");
+    }
+
+    @Override
+    public void afterChunk(Chunk<Object> chunk) {
+        LOGGER.debug("### EgovSampleChunkPostProcessor afterChunk(): {} items", chunk.size());
     }
 
 }

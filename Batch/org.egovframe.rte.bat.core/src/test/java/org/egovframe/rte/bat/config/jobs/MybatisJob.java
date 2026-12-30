@@ -12,15 +12,15 @@ import org.egovframe.rte.bat.mapper.EmpVO;
 import org.egovframe.rte.bat.support.EgovJobVariableListener;
 import org.egovframe.rte.bat.support.EgovResourceVariable;
 import org.egovframe.rte.bat.support.EgovStepVariableListener;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.Step;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.step.Step;
 import org.springframework.batch.core.configuration.annotation.StepScope;
 import org.springframework.batch.core.job.builder.JobBuilder;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
-import org.springframework.batch.item.ItemProcessor;
-import org.springframework.batch.item.file.FlatFileItemWriter;
-import org.springframework.batch.item.file.transform.DelimitedLineAggregator;
+import org.springframework.batch.infrastructure.item.ItemProcessor;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemWriter;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineAggregator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -95,7 +95,8 @@ public class MybatisJob {
     @Bean
     public Step mybatisToDbStep() {
         return new StepBuilder("mybatisJobStep1", jobRepository)
-                .<EmpVO, EmpVO>chunk(2, transactionManager)
+                .<EmpVO, EmpVO>chunk(2)
+                .transactionManager(transactionManager)
                 .reader(mybatisItemReader())
                 .processor(itemProcessor())
                 .writer(mybatisItemWriter())
@@ -105,7 +106,8 @@ public class MybatisJob {
     @Bean
     public Step mybatisToFileStep() {
         return new StepBuilder("mybatisJobStep2", jobRepository)
-                .<EmpVO, EmpVO>chunk(2, transactionManager)
+                .<EmpVO, EmpVO>chunk(2)
+                .transactionManager(transactionManager)
                 .reader(mybatisItemReader())
                 .processor(itemProcessor())
                 .writer(delimitedItemWriter())
@@ -154,9 +156,7 @@ public class MybatisJob {
     @Bean
     @StepScope
     public FlatFileItemWriter<EmpVO> delimitedItemWriter() {
-        FlatFileItemWriter<EmpVO> writer = new FlatFileItemWriter<>();
         String timestamp = new SimpleDateFormat("yyyyMMddHHmmssSS").format(new Date());
-        writer.setResource(new FileSystemResource("target/test-outputs/csvOutput_" + timestamp + ".txt"));
 
         DelimitedLineAggregator<EmpVO> aggregator = new DelimitedLineAggregator<>();
         aggregator.setDelimiter(",");
@@ -170,8 +170,8 @@ public class MybatisJob {
         }
 
         aggregator.setFieldExtractor(extractor);
-        writer.setLineAggregator(aggregator);
-        return writer;
+
+        return new FlatFileItemWriter<>(new FileSystemResource("target/test-outputs/csvOutput_" + timestamp + ".txt"), aggregator);
     }
 
 }

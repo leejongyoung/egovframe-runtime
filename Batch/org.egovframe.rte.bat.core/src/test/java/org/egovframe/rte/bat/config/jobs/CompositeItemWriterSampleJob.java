@@ -5,22 +5,19 @@ import org.egovframe.rte.bat.sample.domain.trade.JdbcTradeDao;
 import org.egovframe.rte.bat.sample.domain.trade.Trade;
 import org.egovframe.rte.bat.sample.domain.trade.TradeFieldSetMapper;
 import org.egovframe.rte.bat.sample.domain.trade.TradeWriter;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.Step;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.step.Step;
 import org.springframework.batch.core.job.builder.JobBuilder;
-import org.springframework.batch.core.launch.JobLauncher;
-import org.springframework.batch.core.launch.support.TaskExecutorJobLauncher;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
-import org.springframework.batch.item.ItemWriter;
-import org.springframework.batch.item.file.FlatFileItemReader;
-import org.springframework.batch.item.file.FlatFileItemWriter;
-import org.springframework.batch.item.file.mapping.DefaultLineMapper;
-import org.springframework.batch.item.file.transform.FixedLengthTokenizer;
-import org.springframework.batch.item.file.transform.PassThroughLineAggregator;
-import org.springframework.batch.item.file.transform.Range;
-import org.springframework.batch.item.support.CompositeItemWriter;
-import org.springframework.batch.test.JobLauncherTestUtils;
+import org.springframework.batch.infrastructure.item.ItemWriter;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemWriter;
+import org.springframework.batch.infrastructure.item.file.mapping.DefaultLineMapper;
+import org.springframework.batch.infrastructure.item.file.transform.FixedLengthTokenizer;
+import org.springframework.batch.infrastructure.item.file.transform.PassThroughLineAggregator;
+import org.springframework.batch.infrastructure.item.file.transform.Range;
+import org.springframework.batch.infrastructure.item.support.CompositeItemWriter;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -32,8 +29,6 @@ import org.springframework.jdbc.support.incrementer.HsqlMaxValueIncrementer;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import javax.sql.DataSource;
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * CompositeItemWriter를 활용하여 하나의 ItemWriter에서 여러 대상(DAO, 파일 등)으로 동시에 데이터를 출력
@@ -53,9 +48,8 @@ public class CompositeItemWriterSampleJob {
 
     @Bean
     public FixedLengthTokenizer fixedFileTokenizer() {
-        FixedLengthTokenizer tokenizer = new FixedLengthTokenizer();
+        FixedLengthTokenizer tokenizer = new FixedLengthTokenizer(new Range(1, 12), new Range(13, 15), new Range(16, 20), new Range(21, 29));
         tokenizer.setNames("ISIN", "Quantity", "Price", "Customer");
-        tokenizer.setColumns(new Range(1, 12), new Range(13, 15), new Range(16, 20), new Range(21, 29));
         return tokenizer;
     }
 
@@ -69,13 +63,11 @@ public class CompositeItemWriterSampleJob {
      */
     @Bean
     public FlatFileItemReader<Trade> fileItemReader() {
-        FlatFileItemReader<Trade> reader = new FlatFileItemReader<>();
-        reader.setResource(new ClassPathResource("/META-INF/spring/teststream.ImportTradeDataStep.txt"));
         DefaultLineMapper<Trade> lineMapper = new DefaultLineMapper<>();
         lineMapper.setLineTokenizer(fixedFileTokenizer());
         lineMapper.setFieldSetMapper(fieldSetMapper());
-        reader.setLineMapper(lineMapper);
-        return reader;
+
+        return new FlatFileItemReader<>(new ClassPathResource("/META-INF/spring/teststream.ImportTradeDataStep.txt"), lineMapper);
     }
 
     /**
@@ -114,10 +106,8 @@ public class CompositeItemWriterSampleJob {
      */
     @Bean
     public FlatFileItemWriter<Trade> fileItemWriter1() {
-        FlatFileItemWriter<Trade> writer = new FlatFileItemWriter<>();
+        FlatFileItemWriter<Trade> writer = new FlatFileItemWriter<>(new FileSystemResource("target/test-outputs/CustomerReport1.txt"), new PassThroughLineAggregator<>());
         writer.setName("fw1");
-        writer.setResource(new FileSystemResource("target/test-outputs/CustomerReport1.txt"));
-        writer.setLineAggregator(new PassThroughLineAggregator<>());
         return writer;
     }
 
@@ -126,10 +116,8 @@ public class CompositeItemWriterSampleJob {
      */
     @Bean
     public FlatFileItemWriter<Trade> fileItemWriter2() {
-        FlatFileItemWriter<Trade> writer = new FlatFileItemWriter<>();
+        FlatFileItemWriter<Trade> writer = new FlatFileItemWriter<>(new FileSystemResource("target/test-outputs/CustomerReport2.txt"), new PassThroughLineAggregator<>());
         writer.setName("fw2");
-        writer.setResource(new FileSystemResource("target/test-outputs/CustomerReport2.txt"));
-        writer.setLineAggregator(new PassThroughLineAggregator<>());
         return writer;
     }
 
@@ -138,24 +126,16 @@ public class CompositeItemWriterSampleJob {
      */
     @Bean
     public CompositeItemWriter<Trade> compositeWriter() {
-        CompositeItemWriter<Trade> writer = new CompositeItemWriter<>();
-        List<ItemWriter<? super Trade>> delegates = new ArrayList<>();
-        delegates.add(tradeWriter());
-        delegates.add(fileItemWriter1());
-        delegates.add(fileItemWriter2());
-        writer.setDelegates(delegates);
-        return writer;
+        return new CompositeItemWriter<>(tradeWriter(), fileItemWriter1(), fileItemWriter2());
     }
 
     @Bean
     public Step compositeItemWriterStep() {
         return new StepBuilder("compositeItemWriterStep1", jobRepository)
-                .<Trade, Trade>chunk(1, transactionManager)
+                .<Trade, Trade>chunk(1)
+                .transactionManager(transactionManager)
                 .reader(fileItemReader())
                 .writer(compositeWriter())
-                .stream(fileItemReader())
-                .stream(fileItemWriter1())
-                .stream(fileItemWriter2())
                 .build();
     }
 
@@ -164,23 +144,6 @@ public class CompositeItemWriterSampleJob {
         return new JobBuilder("compositeItemWriterJob", jobRepository)
                 .start(compositeItemWriterStep())
                 .build();
-    }
-
-    @Bean
-    public JobLauncher jobLauncher() throws Exception {
-        TaskExecutorJobLauncher jobLauncher = new TaskExecutorJobLauncher();
-        jobLauncher.setJobRepository(jobRepository);
-        jobLauncher.afterPropertiesSet();
-        return jobLauncher;
-    }
-
-    @Bean
-    public JobLauncherTestUtils jobLauncherTestUtils() throws Exception {
-        JobLauncherTestUtils testUtils = new JobLauncherTestUtils();
-        testUtils.setJobLauncher(jobLauncher());
-        testUtils.setJob(compositeItemWriterJob());
-        testUtils.setJobRepository(jobRepository);
-        return testUtils;
     }
 
 }

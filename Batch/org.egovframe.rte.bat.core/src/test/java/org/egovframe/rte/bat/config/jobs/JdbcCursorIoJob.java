@@ -4,17 +4,15 @@ import org.egovframe.rte.bat.config.BatchTestConfig;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCredit;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCreditIncreaseProcessor;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCreditRowMapper;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.Step;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.step.Step;
 import org.springframework.batch.core.job.builder.JobBuilder;
-import org.springframework.batch.core.launch.JobLauncher;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
-import org.springframework.batch.item.ItemProcessor;
-import org.springframework.batch.item.database.BeanPropertyItemSqlParameterSourceProvider;
-import org.springframework.batch.item.database.JdbcBatchItemWriter;
-import org.springframework.batch.item.database.JdbcCursorItemReader;
-import org.springframework.batch.test.JobLauncherTestUtils;
+import org.springframework.batch.infrastructure.item.ItemProcessor;
+import org.springframework.batch.infrastructure.item.database.BeanPropertyItemSqlParameterSourceProvider;
+import org.springframework.batch.infrastructure.item.database.JdbcBatchItemWriter;
+import org.springframework.batch.infrastructure.item.database.JdbcCursorItemReader;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -42,16 +40,11 @@ public class JdbcCursorIoJob {
     @Autowired
     private CustomerCreditRowMapper customerCreditRowMapper;
 
-    @Autowired
-    private JobLauncher jobLauncher;
-
     @Bean
     public JdbcCursorItemReader<CustomerCredit> itemReader() {
-        JdbcCursorItemReader<CustomerCredit> reader = new JdbcCursorItemReader<>();
-        reader.setDataSource(dataSource);
-        reader.setSql("SELECT ID, NAME, CREDIT FROM CUSTOMER");
+        JdbcCursorItemReader<CustomerCredit> reader = new JdbcCursorItemReader<>(dataSource,
+                "SELECT ID, NAME, CREDIT FROM CUSTOMER", customerCreditRowMapper);
         reader.setVerifyCursorPosition(true);
-        reader.setRowMapper(customerCreditRowMapper);
         return reader;
     }
 
@@ -73,7 +66,8 @@ public class JdbcCursorIoJob {
     @Bean
     public Step jdbcCursorStep() {
         return new StepBuilder("jdbcCursorIoStep1", jobRepository)
-                .<CustomerCredit, CustomerCredit>chunk(2, transactionManager)
+                .<CustomerCredit, CustomerCredit>chunk(2)
+                .transactionManager(transactionManager)
                 .reader(itemReader())
                 .processor(itemProcessor())
                 .writer(itemWriter())
@@ -85,15 +79,6 @@ public class JdbcCursorIoJob {
         return new JobBuilder("jdbcCursorIoJob", jobRepository)
                 .start(jdbcCursorStep())
                 .build();
-    }
-
-    @Bean
-    public JobLauncherTestUtils jobLauncherTestUtils() throws Exception {
-        JobLauncherTestUtils testUtils = new JobLauncherTestUtils();
-        testUtils.setJob(jdbcCursorIoJobBean());
-        testUtils.setJobRepository(jobRepository);
-        testUtils.setJobLauncher(jobLauncher);
-        return testUtils;
     }
 
 }

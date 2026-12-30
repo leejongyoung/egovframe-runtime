@@ -18,12 +18,12 @@ package org.egovframe.rte.bat.core.item.file;
 import org.apache.commons.lang3.ArrayUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.batch.core.JobParameters;
-import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.core.annotation.BeforeStep;
-import org.springframework.batch.item.*;
-import org.springframework.batch.item.file.FlatFileItemWriter;
-import org.springframework.batch.item.file.transform.LineAggregator;
+import org.springframework.batch.infrastructure.item.*;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemWriter;
+import org.springframework.batch.infrastructure.item.file.transform.LineAggregator;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.ResourceLoader;
@@ -139,11 +139,10 @@ public class EgovIndexFileWriter<T> implements ItemStreamWriter<T> {
     // 2026.02.28 KISA 보안취약점 조치
     // Index 파일용 단일 Writer 생성 - Writer 생성 실패 시 자원 해제
     private void makeIndexItemWriter() throws ItemStreamException {
-        this.writer = new FlatFileItemWriter<T>();
         try {
-            ((FlatFileItemWriter<T>) this.writer).setResource((WritableResource) this.resource);
-            ((FlatFileItemWriter<T>) this.writer).setLineAggregator(lineAggregator);
-            ((FlatFileItemWriter<T>) this.writer).afterPropertiesSet();
+            FlatFileItemWriter<T> fileWriter = new FlatFileItemWriter<>((WritableResource) resource, lineAggregator);
+            fileWriter.afterPropertiesSet();
+            this.writer = fileWriter;
         } catch (IllegalStateException e) {
             closeWriterOnFailure();
             throw new ItemStreamException("[" + e.getClass().getSimpleName() + "] FlatFileItemWriter 설정이 완료되지 않았습니다. : " + e.getMessage(), e);

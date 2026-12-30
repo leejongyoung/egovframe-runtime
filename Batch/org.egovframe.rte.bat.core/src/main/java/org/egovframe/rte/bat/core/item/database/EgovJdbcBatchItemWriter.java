@@ -17,8 +17,8 @@ package org.egovframe.rte.bat.core.item.database;
 
 import org.egovframe.rte.bat.core.item.database.support.EgovItemPreparedStatementSetter;
 import org.egovframe.rte.bat.core.reflection.EgovReflectionSupport;
-import org.springframework.batch.item.Chunk;
-import org.springframework.batch.item.ItemWriter;
+import org.springframework.batch.infrastructure.item.Chunk;
+import org.springframework.batch.infrastructure.item.ItemWriter;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.EmptyResultDataAccessException;

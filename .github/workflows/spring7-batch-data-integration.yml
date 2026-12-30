@@ -1,7 +1,7 @@
 name: Spring 7 Batch Data Integration
 on:
   push:
-    branches: [test/spring7-batch-data-integration]
+    branches: [feat/spring7-runtime-batch-data-integration]
     paths: ['Batch/**', 'Persistence/org.egovframe.rte.psl.data.jpa/**', 'Integration/org.egovframe.rte.itl.integration/**', '.github/workflows/spring7-batch-data-integration.yml']
   workflow_dispatch:
 permissions:
@@ -29,7 +29,11 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.java }}
           cache: maven
-          cache-dependency-path: Batch/spring7/**/pom.xml
+          cache-dependency-path: |
+            pom.xml
+            Batch/**/pom.xml
+            Persistence/org.egovframe.rte.psl.data.jpa/pom.xml
+            Integration/org.egovframe.rte.itl.integration/pom.xml
       - name: Batch 5 checkpoint and Boot 4 verification
         run: bash Batch/spring7/verify.sh "${{ matrix.boot }}"
         env:
@@ -40,5 +44,11 @@ jobs:
         if: always()
         with:
           name: junit-${{ matrix.java }}-${{ matrix.boot }}
-          path: Batch/spring7/**/target/surefire-reports/TEST-*.xml
+          path: |
+            Batch/**/target/surefire-reports/TEST-*.xml
+            Persistence/org.egovframe.rte.psl.data.jpa/target/surefire-reports/TEST-*.xml
+            Integration/org.egovframe.rte.itl.integration/target/surefire-reports/TEST-*.xml
+            Batch/org.egovframe.rte.bat.core/target/*.jar
+            Persistence/org.egovframe.rte.psl.data.jpa/target/*.jar
+            Integration/org.egovframe.rte.itl.integration/target/*.jar
           if-no-files-found: error

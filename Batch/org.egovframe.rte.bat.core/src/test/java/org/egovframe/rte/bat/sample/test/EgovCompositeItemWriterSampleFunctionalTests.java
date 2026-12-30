@@ -1,12 +1,11 @@
 package org.egovframe.rte.bat.sample.test;
 
-import org.apache.commons.io.IOUtils;
 import org.egovframe.rte.bat.config.jobs.CompositeItemWriterSampleJob;
 import org.egovframe.rte.bat.sample.domain.trade.Trade;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.batch.core.BatchStatus;
-import org.springframework.batch.core.JobExecution;
+import org.springframework.batch.core.job.JobExecution;
 import org.springframework.batch.test.JobLauncherTestUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -14,9 +13,10 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -32,7 +32,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * @see
  * @since 2012. 06.27
  */
-@SuppressWarnings("deprecation")
 @ExtendWith(SpringExtension.class)
 @ContextConfiguration(classes = {CompositeItemWriterSampleJob.class})
 public class EgovCompositeItemWriterSampleFunctionalTests {
@@ -60,7 +59,7 @@ public class EgovCompositeItemWriterSampleFunctionalTests {
     @Test
     public void testJobLaunch() throws Exception {
         jdbcTemplate.update("DELETE from TRADE");
-        int before = jdbcTemplate.queryForObject("SELECT COUNT(*) from TRADE", new Object[]{}, Integer.class);
+        int before = jdbcTemplate.queryForObject("SELECT COUNT(*) from TRADE", Integer.class);
         JobExecution jobExecution = jobLauncherTestUtils.launchJob();
         assertEquals(BatchStatus.COMPLETED, jobExecution.getStatus());
         checkOutputFile("target/test-outputs/CustomerReport1.txt");
@@ -85,11 +84,10 @@ public class EgovCompositeItemWriterSampleFunctionalTests {
             }
         };
 
-        int after = jdbcTemplate.queryForObject("SELECT COUNT(*) from TRADE", new Object[]{}, Integer.class);
+        int after = jdbcTemplate.queryForObject("SELECT COUNT(*) from TRADE", Integer.class);
         assertEquals(before + 5, after);
 
         jdbcTemplate.query(GET_TRADES,
-                new Object[]{},
                 new RowMapper<>() {
                     private int activeRow = 0;
 
@@ -110,12 +108,7 @@ public class EgovCompositeItemWriterSampleFunctionalTests {
      * 배치작업 후 file의 데이터 확인
      */
     private void checkOutputFile(String fileName) throws IOException {
-        List<String> outputLines = IOUtils.readLines(new FileInputStream(fileName));
-        StringBuilder output = new StringBuilder();
-        for (String line : outputLines) {
-            output.append(line);
-        }
-        assertEquals(EXPECTED_OUTPUT_FILE, output.toString());
+        assertEquals(EXPECTED_OUTPUT_FILE, String.join("", Files.readAllLines(Path.of(fileName))));
     }
 
 }

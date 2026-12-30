@@ -9,7 +9,7 @@ import org.springframework.core.task.TaskExecutor;
 @Configuration
 public class SyncJobLauncherConfig {
 
-    @Bean
+    @Bean({"syncTaskExecutor", "jobLauncherTaskExecutor"})
     public TaskExecutor syncTaskExecutor() {
         return new SyncTaskExecutor();
     }

@@ -16,7 +16,7 @@
 package org.egovframe.rte.bat.core.item.file.mapping;
 
 import org.egovframe.rte.bat.core.reflection.EgovReflectionSupport;
-import org.springframework.batch.item.file.transform.IncorrectTokenCountException;
+import org.springframework.batch.infrastructure.item.file.transform.IncorrectTokenCountException;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.util.Assert;
 

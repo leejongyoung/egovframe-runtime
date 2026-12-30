@@ -6,12 +6,14 @@ import org.egovframe.rte.bat.sample.domain.trade.CustomerCredit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.batch.core.BatchStatus;
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.JobParameters;
-import org.springframework.batch.item.Chunk;
-import org.springframework.batch.item.file.FlatFileItemWriter;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.infrastructure.item.Chunk;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemWriter;
+import org.springframework.batch.infrastructure.item.file.transform.LineAggregator;
 import org.springframework.batch.test.JobLauncherTestUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.test.context.ContextConfiguration;
@@ -21,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @ExtendWith(SpringExtension.class)
 @ContextConfiguration(classes = {RestartFileSampleJob.class, SimpleJobLauncherConfig.class})
@@ -38,6 +41,9 @@ public class EgovRestartFileSampleFunctionalTests {
 
         JobExecution je1 = jobLauncherTestUtils.launchJob(jobParameters);
         assertEquals(BatchStatus.FAILED, je1.getStatus());
+        assertTrue(je1.getAllFailureExceptions().stream()
+                .map(NestedExceptionUtils::getMostSpecificCause)
+                .anyMatch(cause -> "customer13 is failed".equals(cause.getMessage())));
         assertLineCount(10, outputResource);
 
         JobExecution je2 = jobLauncherTestUtils.launchJob(jobParameters);
@@ -47,12 +53,17 @@ public class EgovRestartFileSampleFunctionalTests {
 
     private void assertLineCount(long expectedLineCount, Resource resource) throws Exception {
         Path path = resource.getFile().toPath();
-        long actualLineCount = Files.lines(path).count();
-        assertEquals(expectedLineCount, actualLineCount, "Line count does not match.");
+        try (var lines = Files.lines(path)) {
+            assertEquals(expectedLineCount, lines.count(), "Line count does not match.");
+        }
     }
 
     public static class CustomerCreditFlatFileItemWriter extends FlatFileItemWriter<CustomerCredit> {
         private boolean failed = false;
+
+        public CustomerCreditFlatFileItemWriter(LineAggregator<CustomerCredit> aggregator) {
+            super(aggregator);
+        }
 
         @Override
         public void write(Chunk<? extends CustomerCredit> items) throws Exception {

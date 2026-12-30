@@ -2,33 +2,32 @@ package org.egovframe.rte.bat.config.jobs;
 
 import org.egovframe.rte.bat.config.BatchTestConfig;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCredit;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.Step;
-import org.springframework.batch.core.StepExecution;
-import org.springframework.batch.core.StepExecutionListener;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.step.Step;
+import org.springframework.batch.core.step.StepExecution;
+import org.springframework.batch.core.listener.StepExecutionListener;
 import org.springframework.batch.core.configuration.annotation.StepScope;
 import org.springframework.batch.core.job.builder.JobBuilder;
-import org.springframework.batch.core.launch.JobLauncher;
-import org.springframework.batch.core.launch.support.TaskExecutorJobLauncher;
 import org.springframework.batch.core.partition.support.MultiResourcePartitioner;
-import org.springframework.batch.core.partition.support.Partitioner;
+import org.springframework.batch.core.partition.Partitioner;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
-import org.springframework.batch.item.ExecutionContext;
-import org.springframework.batch.item.file.FlatFileItemReader;
-import org.springframework.batch.item.file.FlatFileItemWriter;
-import org.springframework.batch.item.file.MultiResourceItemReader;
-import org.springframework.batch.item.file.mapping.BeanWrapperFieldSetMapper;
-import org.springframework.batch.item.file.mapping.DefaultLineMapper;
-import org.springframework.batch.item.file.transform.BeanWrapperFieldExtractor;
-import org.springframework.batch.item.file.transform.DelimitedLineAggregator;
-import org.springframework.batch.item.file.transform.DelimitedLineTokenizer;
-import org.springframework.batch.test.JobLauncherTestUtils;
+import org.springframework.batch.infrastructure.item.ExecutionContext;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemWriter;
+import org.springframework.batch.infrastructure.item.file.MultiResourceItemReader;
+import org.springframework.batch.infrastructure.item.file.mapping.BeanWrapperFieldSetMapper;
+import org.springframework.batch.infrastructure.item.file.mapping.DefaultLineMapper;
+import org.springframework.batch.infrastructure.item.file.transform.BeanWrapperFieldExtractor;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineAggregator;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineTokenizer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Scope;
+import org.springframework.context.annotation.ScopedProxyMode;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
@@ -62,7 +61,8 @@ public class PartitionFileJob {
     @Bean
     public Step slaveStep() {
         return new StepBuilder("step1", jobRepository)
-                .<CustomerCredit, CustomerCredit>chunk(5, transactionManager)
+                .<CustomerCredit, CustomerCredit>chunk(5)
+                .transactionManager(transactionManager)
                 .reader(itemReader(null))
                 .writer(itemWriter(null))
                 .listener(fileNameListener())
@@ -95,9 +95,6 @@ public class PartitionFileJob {
     @StepScope
     public FlatFileItemReader<CustomerCredit> itemReader(
             @Value("#{stepExecutionContext['fileName']}") Resource fileName) {
-        FlatFileItemReader<CustomerCredit> reader = new FlatFileItemReader<>();
-        reader.setResource(fileName);
-
         DelimitedLineTokenizer tokenizer = new DelimitedLineTokenizer();
         tokenizer.setNames("name", "credit");
 
@@ -108,16 +105,13 @@ public class PartitionFileJob {
         lineMapper.setLineTokenizer(tokenizer);
         lineMapper.setFieldSetMapper(fieldSetMapper);
 
-        reader.setLineMapper(lineMapper);
-        return reader;
+        return new FlatFileItemReader<>(fileName, lineMapper);
     }
 
     @Bean
     @StepScope
     public FlatFileItemWriter<CustomerCredit> itemWriter(
             @Value("#{stepExecutionContext['fileName']}") String fileName) {
-        FlatFileItemWriter<CustomerCredit> writer = new FlatFileItemWriter<>();
-
         // fileName에서 파일명 추출하여 유니크한 출력 파일명 생성
         String baseFileName = "partition";
         if (fileName != null) {
@@ -129,17 +123,13 @@ public class PartitionFileJob {
             }
         }
 
-        writer.setResource(new FileSystemResource("./target/test-outputs/partition/file/" + baseFileName + "_output.csv"));
-
         DelimitedLineAggregator<CustomerCredit> aggregator = new DelimitedLineAggregator<>();
         aggregator.setDelimiter(",");
 
-        BeanWrapperFieldExtractor<CustomerCredit> extractor = new BeanWrapperFieldExtractor<>();
-        extractor.setNames(new String[]{"name", "credit"});
+        BeanWrapperFieldExtractor<CustomerCredit> extractor = new BeanWrapperFieldExtractor<>("name", "credit");
         aggregator.setFieldExtractor(extractor);
 
-        writer.setLineAggregator(aggregator);
-        return writer;
+        return new FlatFileItemWriter<>(new FileSystemResource("./target/test-outputs/partition/file/" + baseFileName + "_output.csv"), aggregator);
     }
 
     @Bean
@@ -171,12 +161,6 @@ public class PartitionFileJob {
      */
     @Bean
     public MultiResourceItemReader<CustomerCredit> inputReader() throws IOException {
-        MultiResourceItemReader<CustomerCredit> reader = new MultiResourceItemReader<>();
-        reader.setResources(new PathMatchingResourcePatternResolver()
-                .getResources("classpath:META-INF/spring/delimited*.csv"));
-
-        FlatFileItemReader<CustomerCredit> delegate = new FlatFileItemReader<>();
-
         DelimitedLineTokenizer tokenizer = new DelimitedLineTokenizer();
         tokenizer.setDelimiter(",");
         tokenizer.setNames("name", "credit");
@@ -188,8 +172,11 @@ public class PartitionFileJob {
         lineMapper.setLineTokenizer(tokenizer);
         lineMapper.setFieldSetMapper(mapper);
 
-        delegate.setLineMapper(lineMapper);
-        reader.setDelegate(delegate);
+        FlatFileItemReader<CustomerCredit> delegate = new FlatFileItemReader<>(lineMapper);
+
+        MultiResourceItemReader<CustomerCredit> reader = new MultiResourceItemReader<>(delegate);
+        reader.setResources(new PathMatchingResourcePatternResolver()
+                .getResources("classpath:META-INF/spring/delimited*.csv"));
 
         // MultiResourceItemReader가 제대로 동작하도록 설정
         reader.setStrict(false);
@@ -201,21 +188,8 @@ public class PartitionFileJob {
      * 테스트에서 출력 파일을 읽기 위한 Reader
      */
     @Bean
-    public MultiResourceItemReader<CustomerCredit> outputTestReader() {
-        MultiResourceItemReader<CustomerCredit> reader = new MultiResourceItemReader<>();
-
-        try {
-            // 파티션 작업으로 생성된 모든 출력 파일들을 읽음 (_output.csv 패턴)
-            reader.setResources(new PathMatchingResourcePatternResolver()
-                    .getResources("file:./target/test-outputs/partition/file/*_output.csv"));
-        } catch (IOException e) {
-            // 파일이 없는 경우 빈 배열 설정
-            reader.setResources(new Resource[0]);
-        }
-
-        FlatFileItemReader<CustomerCredit> delegate = new FlatFileItemReader<>();
-        delegate.setStrict(false); // 파일이 없어도 오류가 발생하지 않도록 설정
-
+    @Scope(value = "prototype", proxyMode = ScopedProxyMode.NO)
+    public MultiResourceItemReader<CustomerCredit> outputTestReader() throws IOException {
         DelimitedLineTokenizer tokenizer = new DelimitedLineTokenizer();
         tokenizer.setDelimiter(",");
         tokenizer.setNames("name", "credit");
@@ -227,30 +201,18 @@ public class PartitionFileJob {
         lineMapper.setLineTokenizer(tokenizer);
         lineMapper.setFieldSetMapper(mapper);
 
-        delegate.setLineMapper(lineMapper);
-        reader.setDelegate(delegate);
+        FlatFileItemReader<CustomerCredit> delegate = new FlatFileItemReader<>(lineMapper);
+        delegate.setStrict(false); // 파일이 없어도 오류가 발생하지 않도록 설정
+
+        MultiResourceItemReader<CustomerCredit> reader = new MultiResourceItemReader<>(delegate);
+
+        reader.setResources(new PathMatchingResourcePatternResolver()
+                .getResources("file:./target/test-outputs/partition/file/*_output.csv"));
 
         // MultiResourceItemReader가 제대로 동작하도록 설정
         reader.setStrict(false);
 
         return reader;
-    }
-
-    @Bean
-    public JobLauncher jobLauncher() throws Exception {
-        TaskExecutorJobLauncher jobLauncher = new TaskExecutorJobLauncher();
-        jobLauncher.setJobRepository(jobRepository);
-        jobLauncher.afterPropertiesSet();
-        return jobLauncher;
-    }
-
-    @Bean
-    public JobLauncherTestUtils jobLauncherTestUtils() throws Exception {
-        JobLauncherTestUtils testUtils = new JobLauncherTestUtils();
-        testUtils.setJob(partitionJob());
-        testUtils.setJobRepository(jobRepository);
-        testUtils.setJobLauncher(jobLauncher());
-        return testUtils;
     }
 
 }

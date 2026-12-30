@@ -4,28 +4,25 @@ import org.egovframe.rte.bat.config.BatchTestConfig;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCredit;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCreditRowMapper;
 import org.egovframe.rte.bat.sample.example.support.EgovColumnRangePartitioner;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.Step;
-import org.springframework.batch.core.StepExecution;
-import org.springframework.batch.core.StepExecutionListener;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.step.Step;
+import org.springframework.batch.core.step.StepExecution;
+import org.springframework.batch.core.listener.StepExecutionListener;
 import org.springframework.batch.core.configuration.annotation.StepScope;
 import org.springframework.batch.core.job.builder.JobBuilder;
-import org.springframework.batch.core.launch.JobLauncher;
-import org.springframework.batch.core.launch.support.TaskExecutorJobLauncher;
-import org.springframework.batch.core.partition.support.Partitioner;
+import org.springframework.batch.core.partition.Partitioner;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
-import org.springframework.batch.item.ExecutionContext;
-import org.springframework.batch.item.database.JdbcPagingItemReader;
-import org.springframework.batch.item.database.support.SqlPagingQueryProviderFactoryBean;
-import org.springframework.batch.item.file.FlatFileItemReader;
-import org.springframework.batch.item.file.FlatFileItemWriter;
-import org.springframework.batch.item.file.mapping.BeanWrapperFieldSetMapper;
-import org.springframework.batch.item.file.mapping.DefaultLineMapper;
-import org.springframework.batch.item.file.transform.BeanWrapperFieldExtractor;
-import org.springframework.batch.item.file.transform.DelimitedLineAggregator;
-import org.springframework.batch.item.file.transform.DelimitedLineTokenizer;
-import org.springframework.batch.test.JobLauncherTestUtils;
+import org.springframework.batch.infrastructure.item.ExecutionContext;
+import org.springframework.batch.infrastructure.item.database.JdbcPagingItemReader;
+import org.springframework.batch.infrastructure.item.database.support.SqlPagingQueryProviderFactoryBean;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemWriter;
+import org.springframework.batch.infrastructure.item.file.mapping.BeanWrapperFieldSetMapper;
+import org.springframework.batch.infrastructure.item.file.mapping.DefaultLineMapper;
+import org.springframework.batch.infrastructure.item.file.transform.BeanWrapperFieldExtractor;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineAggregator;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineTokenizer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -90,7 +87,8 @@ public class PartitionJdbcJob {
     @Bean
     public Step slaveStep() {
         return new StepBuilder("step1", jobRepository)
-                .<CustomerCredit, CustomerCredit>chunk(5, transactionManager)
+                .<CustomerCredit, CustomerCredit>chunk(5)
+                .transactionManager(transactionManager)
                 .reader(itemReader(null, null))
                 .writer(itemWriter(null))
                 .listener(fileNameListener())
@@ -102,16 +100,6 @@ public class PartitionJdbcJob {
     public JdbcPagingItemReader<CustomerCredit> itemReader(
             @Value("#{stepExecutionContext[minValue]}") Long minId,
             @Value("#{stepExecutionContext[maxValue]}") Long maxId) {
-        JdbcPagingItemReader<CustomerCredit> reader = new JdbcPagingItemReader<>();
-        reader.setDataSource(dataSource);
-        reader.setPageSize(5);
-        reader.setRowMapper(new CustomerCreditRowMapper());
-
-        Map<String, Object> parameterValues = new HashMap<>();
-        parameterValues.put("minId", minId);
-        parameterValues.put("maxId", maxId);
-        reader.setParameterValues(parameterValues);
-
         SqlPagingQueryProviderFactoryBean queryProvider = new SqlPagingQueryProviderFactoryBean();
         queryProvider.setDataSource(dataSource);
         queryProvider.setSelectClause("ID, NAME, CREDIT");
@@ -119,11 +107,19 @@ public class PartitionJdbcJob {
         queryProvider.setWhereClause("ID >= :minId and ID <= :maxId");
         queryProvider.setSortKey("ID");
 
+        JdbcPagingItemReader<CustomerCredit> reader;
         try {
-            reader.setQueryProvider(queryProvider.getObject());
+            reader = new JdbcPagingItemReader<>(dataSource, queryProvider.getObject());
         } catch (Exception e) {
             throw new RuntimeException("Failed to create query provider", e);
         }
+        reader.setPageSize(5);
+        reader.setRowMapper(new CustomerCreditRowMapper());
+
+        Map<String, Object> parameterValues = new HashMap<>();
+        parameterValues.put("minId", minId);
+        parameterValues.put("maxId", maxId);
+        reader.setParameterValues(parameterValues);
         return reader;
     }
 
@@ -131,18 +127,14 @@ public class PartitionJdbcJob {
     @StepScope
     public FlatFileItemWriter<CustomerCredit> itemWriter(
             @Value("#{stepExecutionContext[outputFile]}") String outputFilePath) {
-        FlatFileItemWriter<CustomerCredit> writer = new FlatFileItemWriter<>();
-        writer.setResource(new FileSystemResource(outputFilePath));
-
         DelimitedLineAggregator<CustomerCredit> aggregator = new DelimitedLineAggregator<>();
         aggregator.setDelimiter(",");
 
-        BeanWrapperFieldExtractor<CustomerCredit> extractor = new BeanWrapperFieldExtractor<>();
-        extractor.setNames(new String[]{"id", "name", "credit"});
+        BeanWrapperFieldExtractor<CustomerCredit> extractor = new BeanWrapperFieldExtractor<>("id", "name", "credit");
 
         aggregator.setFieldExtractor(extractor);
-        writer.setLineAggregator(aggregator);
-        return writer;
+
+        return new FlatFileItemWriter<>(new FileSystemResource(outputFilePath), aggregator);
     }
 
     @Bean
@@ -165,22 +157,20 @@ public class PartitionJdbcJob {
      */
     @Bean
     public JdbcPagingItemReader<CustomerCredit> inputReader() {
-        JdbcPagingItemReader<CustomerCredit> reader = new JdbcPagingItemReader<>();
-        reader.setDataSource(dataSource);
-        reader.setPageSize(10);
-        reader.setRowMapper(new CustomerCreditRowMapper());
-
         SqlPagingQueryProviderFactoryBean queryProvider = new SqlPagingQueryProviderFactoryBean();
         queryProvider.setDataSource(dataSource);
         queryProvider.setSelectClause("ID, NAME, CREDIT");
         queryProvider.setFromClause("CUSTOMER");
         queryProvider.setSortKey("ID");
 
+        JdbcPagingItemReader<CustomerCredit> reader;
         try {
-            reader.setQueryProvider(queryProvider.getObject());
+            reader = new JdbcPagingItemReader<>(dataSource, queryProvider.getObject());
         } catch (Exception e) {
             throw new RuntimeException("Failed to initialize inputReader", e);
         }
+        reader.setPageSize(10);
+        reader.setRowMapper(new CustomerCreditRowMapper());
         return reader;
     }
 
@@ -190,8 +180,6 @@ public class PartitionJdbcJob {
      */
     @Bean
     public FlatFileItemReader<CustomerCredit> outputTestReader() {
-        FlatFileItemReader<CustomerCredit> reader = new FlatFileItemReader<>();
-
         DelimitedLineTokenizer tokenizer = new DelimitedLineTokenizer();
         tokenizer.setDelimiter(",");
         tokenizer.setNames("id", "name", "credit");
@@ -203,25 +191,7 @@ public class PartitionJdbcJob {
         lineMapper.setLineTokenizer(tokenizer);
         lineMapper.setFieldSetMapper(fieldSetMapper);
 
-        reader.setLineMapper(lineMapper);
-        return reader;
-    }
-
-    @Bean
-    public JobLauncher jobLauncher() throws Exception {
-        TaskExecutorJobLauncher jobLauncher = new TaskExecutorJobLauncher();
-        jobLauncher.setJobRepository(jobRepository);
-        jobLauncher.afterPropertiesSet();
-        return jobLauncher;
-    }
-
-    @Bean
-    public JobLauncherTestUtils jobLauncherTestUtils() throws Exception {
-        JobLauncherTestUtils testUtils = new JobLauncherTestUtils();
-        testUtils.setJobLauncher(jobLauncher());
-        testUtils.setJob(partitionJob());
-        testUtils.setJobRepository(jobRepository);
-        return testUtils;
+        return new FlatFileItemReader<>(lineMapper);
     }
 
 }

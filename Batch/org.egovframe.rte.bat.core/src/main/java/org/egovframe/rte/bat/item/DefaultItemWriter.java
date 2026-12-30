@@ -21,14 +21,14 @@ import org.egovframe.rte.bat.core.item.file.transform.EgovFieldExtractor;
 import org.egovframe.rte.bat.core.item.file.transform.EgovFixedLengthLineAggregator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.batch.core.JobParameters;
-import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.core.annotation.BeforeStep;
-import org.springframework.batch.item.*;
-import org.springframework.batch.item.file.FlatFileItemWriter;
-import org.springframework.batch.item.file.transform.DelimitedLineAggregator;
-import org.springframework.batch.item.file.transform.FieldExtractor;
-import org.springframework.batch.item.file.transform.LineAggregator;
+import org.springframework.batch.infrastructure.item.*;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemWriter;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineAggregator;
+import org.springframework.batch.infrastructure.item.file.transform.FieldExtractor;
+import org.springframework.batch.infrastructure.item.file.transform.LineAggregator;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.WritableResource;
@@ -223,12 +223,10 @@ public class DefaultItemWriter<T> implements ItemStreamWriter<T> {
             } else {
                 lineAggregator = makeEgovFixedLengthLineAggregator(fieldExtractor);
             }
-            this.writer = new FlatFileItemWriter<T>();
-            // 2026.02.28 KISA 보안취약점 조치
             try {
-                ((FlatFileItemWriter<T>) this.writer).setResource((WritableResource) this.resource);
-                ((FlatFileItemWriter<T>) this.writer).setLineAggregator(lineAggregator);
-                ((FlatFileItemWriter<T>) this.writer).afterPropertiesSet();
+                FlatFileItemWriter<T> fileWriter = new FlatFileItemWriter<>((WritableResource) resource, lineAggregator);
+                fileWriter.afterPropertiesSet();
+                this.writer = fileWriter;
             } catch (IllegalArgumentException e) {
                 closeWriterOnFailure();
                 throw new RuntimeException("[" + e.getClass().getSimpleName() + "] " + this.writerResourceType + " 타입의 File을 write 하기 위한 FlatFileItemWriter 생성에 실패 하였습니다. : " + e.getMessage(), e);
@@ -289,10 +287,10 @@ public class DefaultItemWriter<T> implements ItemStreamWriter<T> {
         if (printXmlConf) {
             if (DELIMITED_FILE_TYPE.equalsIgnoreCase(this.writerResourceType)) {
                 LOGGER.info("======= " + stepName + " WRITER 설정(XML 버전) =========\n"
-                        + "<bean id=\"" + stepName + ".writer\" class=\"org.springframework.batch.item.file.FlatFileItemWriter\" scope=\"step\">\n"
-                        + "  <property name=\"resource\" value=\"" + this.resourceName + "\" />\n"
-                        + "  <property name=\"lineAggregator\">\n"
-                        + "    <bean class=\"org.springframework.batch.item.file.transform.DelimitedLineAggregator\">\n"
+                        + "<bean id=\"" + stepName + ".writer\" class=\"org.springframework.batch.infrastructure.item.file.FlatFileItemWriter\" scope=\"step\">\n"
+                        + "  <constructor-arg index=\"0\" value=\"" + this.resourceName + "\" />\n"
+                        + "  <constructor-arg index=\"1\">\n"
+                        + "    <bean class=\"org.springframework.batch.infrastructure.item.file.transform.DelimitedLineAggregator\">\n"
                         + "      <property name=\"delimiter\" value=\"" + this.delimiter + "\" />\n"
                         + "      <property name=\"fieldExtractor\">\n"
                         + "        <bean class=\"org.egovframe.rte.bat.core.item.file.transform.EgovFieldExtractor\">\n"
@@ -300,14 +298,14 @@ public class DefaultItemWriter<T> implements ItemStreamWriter<T> {
                         + "        </bean>\n"
                         + "      </property>\n"
                         + "    </bean>\n"
-                        + "  </property>\n"
+                        + "  </constructor-arg>\n"
                         + "</bean>\n"
                         + "================================================");
             } else if (FIXED_LENGTH_FILE_TYPE.equalsIgnoreCase(this.writerResourceType)) {
                 LOGGER.info("======= " + stepName + " Writer 설정(XML 버전) =========\n"
-                        + "<bean id=\"" + stepName + ".writer\" class=\"org.springframework.batch.item.file.FlatFileItemWriter\" scope=\"step\">\n"
-                        + "  <property name=\"resource\" value=\"" + this.resourceName + "\" />\n"
-                        + "  <property name=\"lineAggregator\">\n"
+                        + "<bean id=\"" + stepName + ".writer\" class=\"org.springframework.batch.infrastructure.item.file.FlatFileItemWriter\" scope=\"step\">\n"
+                        + "  <constructor-arg index=\"0\" value=\"" + this.resourceName + "\" />\n"
+                        + "  <constructor-arg index=\"1\">\n"
                         + "    <bean class=\"org.egovframe.rte.bat.core.item.file.transform.EgovFixedLengthLineAggregator\">\n"
                         + "      <property name=\"fieldRanges\" value=\"" + this.ranges + "\" />\n"
                         + "      <property name=\"fieldExtractor\">\n"
@@ -316,7 +314,7 @@ public class DefaultItemWriter<T> implements ItemStreamWriter<T> {
                         + "        </bean>\n"
                         + "      </property>\n"
                         + "    </bean>\n"
-                        + "  </property>\n"
+                        + "  </constructor-arg>\n"
                         + "</bean>\n"
                         + "================================================");
             } else if (JDBC_DB_TYPE.equalsIgnoreCase(this.writerResourceType)) {

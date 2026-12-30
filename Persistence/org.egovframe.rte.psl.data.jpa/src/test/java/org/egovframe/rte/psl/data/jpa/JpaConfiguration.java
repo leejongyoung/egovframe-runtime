@@ -47,21 +47,19 @@ public class JpaConfiguration {
     @Bean
     public LocalContainerEntityManagerFactoryBean entityManagerFactory(DataSource dataSource) {
         var vendorAdapter = new HibernateJpaVendorAdapter();
-        vendorAdapter.setDatabasePlatform(env.getProperty("jpa.database", "org.hibernate.dialect.H2Dialect"));
+        vendorAdapter.setDatabasePlatform(env.getProperty("jpa.database"));
         vendorAdapter.setGenerateDdl(Boolean.parseBoolean(env.getProperty("jpa.generateDdl", "true")));
         vendorAdapter.setShowSql(Boolean.parseBoolean(env.getProperty("jpa.showSql", "false")));
 
         var properties = new Properties();
         properties.put("hibernate.format_sql", "false");
         properties.put("hibernate.hbm2ddl.auto", "create-drop");
-        properties.put("hibernate.id.new_generator_mappings", "true");
 
         var emf = new LocalContainerEntityManagerFactoryBean();
         emf.setDataSource(dataSource);
         emf.setPackagesToScan("org.egovframe.rte.psl.data.jpa");
         emf.setJpaVendorAdapter(vendorAdapter);
         emf.setJpaProperties(properties);
-        emf.setEntityManagerFactoryInterface(jakarta.persistence.EntityManagerFactory.class);
         return emf;
     }
 
@@ -71,7 +69,7 @@ public class JpaConfiguration {
     }
 
     @Bean
-    public PersistenceExceptionTranslationPostProcessor exceptionTranslationPostProcessor() {
+    public static PersistenceExceptionTranslationPostProcessor exceptionTranslationPostProcessor() {
         return new PersistenceExceptionTranslationPostProcessor();
     }
 

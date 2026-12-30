@@ -16,7 +16,7 @@
 package org.egovframe.rte.bat.core.item.file.transform;
 
 import org.egovframe.rte.bat.core.reflection.EgovReflectionSupport;
-import org.springframework.batch.item.file.transform.FieldExtractor;
+import org.springframework.batch.infrastructure.item.file.transform.FieldExtractor;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.util.Assert;
 

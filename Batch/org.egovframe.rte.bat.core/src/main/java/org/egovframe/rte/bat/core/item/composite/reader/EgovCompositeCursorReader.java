@@ -16,11 +16,11 @@
 package org.egovframe.rte.bat.core.item.composite.reader;
 
 import org.egovframe.rte.bat.core.item.composite.EgovItemsMapper;
-import org.springframework.batch.item.ExecutionContext;
-import org.springframework.batch.item.ItemStream;
-import org.springframework.batch.item.ItemStreamException;
-import org.springframework.batch.item.ItemStreamReader;
-import org.springframework.batch.item.database.AbstractCursorItemReader;
+import org.springframework.batch.infrastructure.item.ExecutionContext;
+import org.springframework.batch.infrastructure.item.ItemStream;
+import org.springframework.batch.infrastructure.item.ItemStreamException;
+import org.springframework.batch.infrastructure.item.ItemStreamReader;
+import org.springframework.batch.infrastructure.item.database.AbstractCursorItemReader;
 
 import java.util.List;
 
@@ -77,7 +77,7 @@ public class EgovCompositeCursorReader<T> implements ItemStreamReader<T> {
     /**
      * 변경된 사항을 등록된 모든 Reader에 update함
      *
-     * @see org.springframework.batch.item.ItemStream#update(ExecutionContext)
+     * @see org.springframework.batch.infrastructure.item.ItemStream#update(ExecutionContext)
      */
     public void update(ExecutionContext executionContext) {
         for (ItemStream itemStream : itemReaderList) {

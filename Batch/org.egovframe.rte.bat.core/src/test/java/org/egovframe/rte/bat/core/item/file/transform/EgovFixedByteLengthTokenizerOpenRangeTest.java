@@ -1,8 +1,8 @@
 package org.egovframe.rte.bat.core.item.file.transform;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.batch.item.file.transform.IncorrectLineLengthException;
-import org.springframework.batch.item.file.transform.Range;
+import org.springframework.batch.infrastructure.item.file.transform.IncorrectLineLengthException;
+import org.springframework.batch.infrastructure.item.file.transform.Range;
 
 import java.util.List;
 

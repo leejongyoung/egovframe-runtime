@@ -3,14 +3,17 @@ package org.egovframe.rte.bat.sample.test;
 import org.egovframe.rte.bat.config.jobs.FixedLengthIoJob;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCredit;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.batch.core.JobParameters;
-import org.springframework.batch.core.JobParametersBuilder;
-import org.springframework.batch.core.StepExecution;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.job.parameters.JobParametersBuilder;
+import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.core.scope.context.StepSynchronizationManager;
-import org.springframework.batch.item.ItemReader;
+import org.springframework.batch.infrastructure.item.ItemReader;
 import org.springframework.batch.test.MetaDataInstanceFactory;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
+
+import java.nio.file.Path;
 
 /**
  * FilxedLength 방식으로 데이터처리를 수행하는 테스트
@@ -24,13 +27,16 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 @ContextConfiguration(classes = FixedLengthIoJob.class)
 public class EgovFixedLengthFunctionalTests extends EgovAbstractIoSampleTests {
 
+    @TempDir
+    static Path outputDir;
+
     /**
      * 배치결과를 다시 읽을 때  reader 설정하는 메소드
      */
     @Override
     protected void pointReaderToOutput(ItemReader<CustomerCredit> reader) {
         JobParameters jobParameters = new JobParametersBuilder(super.getUniqueJobParameters())
-                .addString("inputFile", "./target/test-outputs/fixedLengthOutput.txt")
+                .addString("inputFile", outputDir.resolve("fixedLengthOutput.txt").toString())
                 .toJobParameters();
 
         StepExecution stepExecution = MetaDataInstanceFactory.createStepExecution(jobParameters);
@@ -45,7 +51,7 @@ public class EgovFixedLengthFunctionalTests extends EgovAbstractIoSampleTests {
     protected JobParameters getUniqueJobParameters() {
         return new JobParametersBuilder(super.getUniqueJobParameters())
                 .addString("inputFile", "META-INF/spring/fixedLength.txt")
-                .addString("outputFile", "./target/test-outputs/fixedLengthOutput.txt")
+                .addString("outputFile", outputDir.resolve("fixedLengthOutput.txt").toString())
                 .toJobParameters();
     }
 

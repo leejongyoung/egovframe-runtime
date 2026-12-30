@@ -17,20 +17,25 @@ package org.egovframe.rte.bat.core.launch.support;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.batch.core.*;
+import org.springframework.batch.core.BatchStatus;
+import org.springframework.batch.core.ExitStatus;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.JobInstance;
+import org.springframework.batch.core.job.parameters.InvalidJobParametersException;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.job.parameters.JobParametersBuilder;
+import org.springframework.batch.core.job.parameters.JobParametersIncrementer;
 import org.springframework.batch.core.configuration.JobLocator;
 import org.springframework.batch.core.converter.DefaultJobParametersConverter;
 import org.springframework.batch.core.converter.JobParametersConverter;
-import org.springframework.batch.core.explore.JobExplorer;
+import org.springframework.batch.core.repository.explore.JobExplorer;
 import org.springframework.batch.core.launch.*;
 import org.springframework.batch.core.launch.support.ExitCodeMapper;
 import org.springframework.batch.core.launch.support.JvmSystemExiter;
 import org.springframework.batch.core.launch.support.SimpleJvmExitCodeMapper;
 import org.springframework.batch.core.launch.support.SystemExiter;
-import org.springframework.batch.core.repository.JobExecutionAlreadyRunningException;
-import org.springframework.batch.core.repository.JobInstanceAlreadyCompleteException;
 import org.springframework.batch.core.repository.JobRepository;
-import org.springframework.batch.core.repository.JobRestartException;
 import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.support.ClassPathXmlApplicationContext;
@@ -272,9 +277,8 @@ public class EgovCommandLineRunner {
             // 다음 Batch Job 실행용 JobParameters 생성
             if (opts.contains("-next")) {
                 JobParameters nextParameters = getNextJobParameters(job);
-                Map<String, JobParameter<?>> map = new HashMap<>(nextParameters.getParameters());
-                map.putAll(jobParameters.getParameters());
-                jobParameters = new JobParameters(map);
+                jobParameters = new JobParametersBuilder(nextParameters)
+                        .addJobParameters(jobParameters).toJobParameters();
             }
 
             // Batch Job 실행
@@ -282,7 +286,7 @@ public class EgovCommandLineRunner {
             return exitCodeMapper.intValue(jobExecution.getExitStatus().getExitCode());
         } catch (NullPointerException | JobParametersNotFoundException | JobInstanceAlreadyCompleteException |
                  NoSuchJobException | JobExecutionNotFailedException | JobExecutionNotStoppedException |
-                 JobExecutionAlreadyRunningException | JobExecutionNotRunningException | JobParametersInvalidException |
+                 JobExecutionAlreadyRunningException | JobExecutionNotRunningException | InvalidJobParametersException |
                  JobRestartException e) {
             EgovCommandLineRunner.message = "Job Terminated in error: " + e.getMessage();
             return exitCodeMapper.intValue(ExitStatus.FAILED.getExitCode());

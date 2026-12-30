@@ -15,7 +15,7 @@
  */
 package org.egovframe.rte.bat.core.item.database.support;
 
-import org.springframework.batch.item.database.ItemPreparedStatementSetter;
+import org.springframework.batch.infrastructure.item.database.ItemPreparedStatementSetter;
 
 import java.lang.reflect.Method;
 import java.sql.PreparedStatement;

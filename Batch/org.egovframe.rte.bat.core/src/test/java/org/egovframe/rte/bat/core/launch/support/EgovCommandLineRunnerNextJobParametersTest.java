@@ -2,15 +2,16 @@ package org.egovframe.rte.bat.core.launch.support;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.batch.core.ExitStatus;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.JobParameters;
-import org.springframework.batch.core.JobParametersIncrementer;
-import org.springframework.batch.core.JobParametersValidator;
-import org.springframework.batch.core.explore.JobExplorer;
-import org.springframework.batch.core.job.DefaultJobParametersValidator;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.JobInstance;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.job.parameters.JobParametersIncrementer;
+import org.springframework.batch.core.job.parameters.JobParametersValidator;
+import org.springframework.batch.core.repository.explore.JobExplorer;
+import org.springframework.batch.core.job.parameters.DefaultJobParametersValidator;
 import org.springframework.batch.core.launch.JobLauncher;
-import org.springframework.batch.core.launch.support.RunIdIncrementer;
+import org.springframework.batch.core.job.parameters.RunIdIncrementer;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
@@ -38,8 +39,8 @@ class EgovCommandLineRunnerNextJobParametersTest {
 		assertFalse(actual.isEmpty(), "-next 실행 시 JobParameters가 비어 있으면 안 된다");
 		assertEquals(1L, actual.getLong("run.id"), "증가 파라미터가 유지되어야 한다");
 		assertEquals("20260101", actual.getString("targetDate"), "명령행 파라미터가 유지되어야 한다");
-		assertEquals(String.class, actual.getParameter("targetDate").getType(), "명령행 파라미터의 타입이 보존되어야 한다");
-		assertFalse(actual.getParameter("targetDate").isIdentifying(), "명령행에서 지정한 identifying 여부가 보존되어야 한다");
+		assertEquals(String.class, actual.getParameter("targetDate").type(), "명령행 파라미터의 타입이 보존되어야 한다");
+		assertFalse(actual.getParameter("targetDate").identifying(), "명령행에서 지정한 identifying 여부가 보존되어야 한다");
 	}
 
 	@Test
@@ -47,8 +48,8 @@ class EgovCommandLineRunnerNextJobParametersTest {
 		JobParameters actual = runNext("run.id=99,java.lang.Long,true");
 
 		assertEquals(99L, actual.getLong("run.id"), "이름이 같으면 명령행 파라미터가 증가 파라미터를 덮어써야 한다");
-		assertEquals(Long.class, actual.getParameter("run.id").getType(), "덮어쓴 파라미터의 타입이 보존되어야 한다");
-		assertTrue(actual.getParameter("run.id").isIdentifying(), "덮어쓴 파라미터의 identifying 여부가 보존되어야 한다");
+		assertEquals(Long.class, actual.getParameter("run.id").type(), "덮어쓴 파라미터의 타입이 보존되어야 한다");
+		assertTrue(actual.getParameter("run.id").identifying(), "덮어쓴 파라미터의 identifying 여부가 보존되어야 한다");
 	}
 
 	/** -next 옵션으로 Job을 실행하고 JobLauncher에 실제로 전달된 JobParameters를 반환한다. */
@@ -76,7 +77,7 @@ class EgovCommandLineRunnerNextJobParametersTest {
 	private static JobLauncher stubJobLauncher(AtomicReference<JobParameters> captured) {
 		return (job, jobParameters) -> {
 			captured.set(jobParameters);
-			JobExecution jobExecution = new JobExecution(1L);
+			JobExecution jobExecution = new JobExecution(1L, new JobInstance(1L, job.getName()), jobParameters);
 			jobExecution.setExitStatus(ExitStatus.COMPLETED);
 			return jobExecution;
 		};

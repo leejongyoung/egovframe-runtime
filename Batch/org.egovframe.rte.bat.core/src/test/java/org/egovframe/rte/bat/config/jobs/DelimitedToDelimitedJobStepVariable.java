@@ -9,18 +9,18 @@ import org.egovframe.rte.bat.sample.domain.trade.CustomerCredit;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCreditIncreaseProcessor;
 import org.egovframe.rte.bat.support.EgovStepVariableListener;
 import org.egovframe.rte.bat.support.tasklet.TaskletStep;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.Step;
-import org.springframework.batch.core.StepExecutionListener;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.step.Step;
+import org.springframework.batch.core.listener.StepExecutionListener;
 import org.springframework.batch.core.configuration.annotation.StepScope;
 import org.springframework.batch.core.job.builder.JobBuilder;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
 import org.springframework.batch.core.step.tasklet.Tasklet;
-import org.springframework.batch.item.ItemProcessor;
-import org.springframework.batch.item.file.FlatFileItemReader;
-import org.springframework.batch.item.file.FlatFileItemWriter;
-import org.springframework.batch.item.file.transform.DelimitedLineAggregator;
+import org.springframework.batch.infrastructure.item.ItemProcessor;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemWriter;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineAggregator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -78,7 +78,8 @@ public class DelimitedToDelimitedJobStepVariable {
     @Bean
     public Step delimitedToDelimitedStep() throws Exception {
         return new StepBuilder("delimitedToDelimitedStep-StepVariable", jobRepository)
-                .<CustomerCredit, CustomerCredit>chunk(2, transactionManager)
+                .<CustomerCredit, CustomerCredit>chunk(2)
+                .transactionManager(transactionManager)
                 .reader(itemReader(null))
                 .processor(itemProcessor())
                 .writer(itemWriter())
@@ -97,9 +98,6 @@ public class DelimitedToDelimitedJobStepVariable {
     @StepScope
     public FlatFileItemReader<CustomerCredit> itemReader(
             @Value("#{jobParameters['inputFile']}") String inputFile) throws Exception {
-        FlatFileItemReader<CustomerCredit> reader = new FlatFileItemReader<>();
-        reader.setResource(new ClassPathResource(inputFile));
-
         EgovDelimitedLineTokenizer tokenizer = new EgovDelimitedLineTokenizer();
         tokenizer.setDelimiter(",");
 
@@ -112,8 +110,7 @@ public class DelimitedToDelimitedJobStepVariable {
         lineMapper.setLineTokenizer(tokenizer);
         lineMapper.setObjectMapper(mapper);
 
-        reader.setLineMapper(lineMapper);
-        return reader;
+        return new FlatFileItemReader<>(new ClassPathResource(inputFile), lineMapper);
     }
 
     @Bean
@@ -125,9 +122,7 @@ public class DelimitedToDelimitedJobStepVariable {
     @Bean
     @StepScope
     public FlatFileItemWriter<CustomerCredit> itemWriter() throws Exception {
-        FlatFileItemWriter<CustomerCredit> writer = new FlatFileItemWriter<>();
         String timestamp = new SimpleDateFormat("yyyyMMddHHmmssSS").format(new Date());
-        writer.setResource(new FileSystemResource("target/test-outputs/csvOutput_StepVariable_" + timestamp + ".csv"));
 
         DelimitedLineAggregator<CustomerCredit> aggregator = new DelimitedLineAggregator<>();
         aggregator.setDelimiter(",");
@@ -137,8 +132,8 @@ public class DelimitedToDelimitedJobStepVariable {
         fieldExtractor.afterPropertiesSet();
 
         aggregator.setFieldExtractor(fieldExtractor);
-        writer.setLineAggregator(aggregator);
-        return writer;
+
+        return new FlatFileItemWriter<>(new FileSystemResource("target/test-outputs/csvOutput_StepVariable_" + timestamp + ".csv"), aggregator);
     }
 
 }

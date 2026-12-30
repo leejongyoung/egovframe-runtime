@@ -4,7 +4,7 @@ import org.egovframe.rte.bat.core.listener.EgovStepPreProcessor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.batch.core.ExitStatus;
-import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.core.step.StepExecution;
 
 /**
  * 스텝단계 이후에 호출되는 리스너 클래스

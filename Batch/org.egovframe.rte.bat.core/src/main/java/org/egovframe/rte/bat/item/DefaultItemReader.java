@@ -22,20 +22,19 @@ import org.egovframe.rte.bat.core.item.file.transform.EgovFixedLengthTokenizer;
 import org.egovframe.rte.bat.core.item.file.transform.EgovLineTokenizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.batch.core.JobParameters;
-import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.core.annotation.BeforeStep;
-import org.springframework.batch.item.*;
-import org.springframework.batch.item.database.JdbcCursorItemReader;
-import org.springframework.batch.item.file.FlatFileItemReader;
-import org.springframework.batch.item.file.transform.Range;
+import org.springframework.batch.infrastructure.item.*;
+import org.springframework.batch.infrastructure.item.database.JdbcCursorItemReader;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
+import org.springframework.batch.infrastructure.item.file.transform.Range;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
 import org.springframework.util.ReflectionUtils;
 
 import javax.sql.DataSource;
-import java.io.IOException;
 
 /**
  * @author 서경석
@@ -256,42 +255,18 @@ public class DefaultItemReader<T> implements ItemStreamReader<T> {
             }
             EgovObjectMapper<T> objectMapper = makeEgovObjectMapper();
             EgovDefaultLineMapper<T> lineMapper = makeEgovDefaultLineMapper(tokenizer, objectMapper);
-            this.reader = new FlatFileItemReader<T>();
-            // 2026.02.28 KISA 보안취약점 조치
             try {
-                ((FlatFileItemReader<T>) this.reader).setLineMapper(lineMapper);
-                ((FlatFileItemReader<T>) this.reader).setResource(resource);
-                ((FlatFileItemReader<T>) this.reader).afterPropertiesSet();
+                this.reader = new FlatFileItemReader<>(resource, lineMapper);
             } catch (IllegalArgumentException e) {
-                closeReaderOnFailure();
-                throw new RuntimeException("[" + e.getClass().getSimpleName() + "] " + this.readerResourceType + " 타입의 File을 read 하기 위한 FlatFileItemReader 생성에 실패 하였습니다. : " + e.getMessage(), e);
-            } catch (IllegalStateException e) {
-                closeReaderOnFailure();
-                throw new RuntimeException("[" + e.getClass().getSimpleName() + "] " + this.readerResourceType + " 타입의 File을 read 하기 위한 FlatFileItemReader 생성에 실패 하였습니다. : " + e.getMessage(), e);
-            } catch (IOException e) {
-                closeReaderOnFailure();
-                throw new RuntimeException("[" + e.getClass().getSimpleName() + "] " + this.readerResourceType + " 타입의 File을 read 하기 위한 FlatFileItemReader 생성에 실패 하였습니다. : " + e.getMessage(), e);
-            } catch (Exception e) {
                 closeReaderOnFailure();
                 throw new RuntimeException("[" + e.getClass().getSimpleName() + "] " + this.readerResourceType + " 타입의 File을 read 하기 위한 FlatFileItemReader 생성에 실패 하였습니다. : " + e.getMessage(), e);
             }
         } else if (JDBC_DB_TYPE.equalsIgnoreCase(this.readerResourceType)) {
             BeanPropertyRowMapper rowMapper = new BeanPropertyRowMapper();
             rowMapper.setMappedClass(this.voType);
-            this.reader = new JdbcCursorItemReader();
-            // 2026.02.28 KISA 보안취약점 조치
             try {
-                ((JdbcCursorItemReader) this.reader).setDataSource(this.dataSource);
-                ((JdbcCursorItemReader) this.reader).setRowMapper(rowMapper);
-                ((JdbcCursorItemReader) this.reader).setSql(this.sql);
-                ((JdbcCursorItemReader) this.reader).afterPropertiesSet();
+                this.reader = new JdbcCursorItemReader<>(this.dataSource, this.sql, rowMapper);
             } catch (IllegalArgumentException e) {
-                closeReaderOnFailure();
-                throw new RuntimeException("[" + e.getClass().getSimpleName() + "] " + this.readerResourceType + " 타입의 DB을 read 하기 위한 JdbcCursorItemReader 생성에 실패 하였습니다. : " + e.getMessage(), e);
-            } catch (IllegalStateException e) {
-                closeReaderOnFailure();
-                throw new RuntimeException("[" + e.getClass().getSimpleName() + "] " + this.readerResourceType + " 타입의 DB을 read 하기 위한 JdbcCursorItemReader 생성에 실패 하였습니다. : " + e.getMessage(), e);
-            } catch (Exception e) {
                 closeReaderOnFailure();
                 throw new RuntimeException("[" + e.getClass().getSimpleName() + "] " + this.readerResourceType + " 타입의 DB을 read 하기 위한 JdbcCursorItemReader 생성에 실패 하였습니다. : " + e.getMessage(), e);
             }
@@ -321,9 +296,9 @@ public class DefaultItemReader<T> implements ItemStreamReader<T> {
         if (printXmlConf) {
             if (DELIMITED_FILE_TYPE.equalsIgnoreCase(this.readerResourceType)) {
                 LOGGER.info("======= " + stepName + " READER 설정(XML 버전) =========\n"
-                        + "<bean id=\"" + stepName + ".reader\" class=\"org.springframework.batch.item.file.FlatFileItemReader\" scope=\"step\">\n"
-                        + "  <property name=\"resource\" value=\"" + this.resourceName + "\" />\n"
-                        + "  <property name=\"lineMapper\">\n"
+                        + "<bean id=\"" + stepName + ".reader\" class=\"org.springframework.batch.infrastructure.item.file.FlatFileItemReader\" scope=\"step\">\n"
+                        + "  <constructor-arg index=\"0\" value=\"" + this.resourceName + "\" />\n"
+                        + "  <constructor-arg index=\"1\">\n"
                         + "    <bean class=\"org.egovframe.rte.bat.core.item.file.mapping.EgovDefaultLineMapper\">\n"
                         + "      <property name=\"lineTokenizer\">\n"
                         + "        <bean class=\"org.egovframe.rte.bat.core.item.file.transform.EgovDelimitedLineTokenizer\">\n"
@@ -337,14 +312,14 @@ public class DefaultItemReader<T> implements ItemStreamReader<T> {
                         + "        </bean>\n"
                         + "      </property>\n"
                         + "    </bean>\n"
-                        + "  </property>\n"
+                        + "  </constructor-arg>\n"
                         + "</bean>\n"
                         + "================================================");
             } else if (FIXED_LENGTH_FILE_TYPE.equalsIgnoreCase(this.readerResourceType)) {
                 LOGGER.info("======= " + stepName + " READER 설정(XML 버전) =========\n"
-                        + "<bean id=\"" + stepName + ".reader\" class=\"org.springframework.batch.item.file.FlatFileItemReader\" scope=\"step\">\n"
-                        + "  <property name=\"resource\" value=\"" + this.resourceName + "\" />\n"
-                        + "  <property name=\"lineMapper\">\n"
+                        + "<bean id=\"" + stepName + ".reader\" class=\"org.springframework.batch.infrastructure.item.file.FlatFileItemReader\" scope=\"step\">\n"
+                        + "  <constructor-arg index=\"0\" value=\"" + this.resourceName + "\" />\n"
+                        + "  <constructor-arg index=\"1\">\n"
                         + "    <bean class=\"org.egovframe.rte.bat.core.item.file.mapping.EgovDefaultLineMapper\">\n"
                         + "      <property name=\"lineTokenizer\">\n"
                         + "        <bean class=\"org.egovframe.rte.bat.core.item.file.transform.EgovFixedLengthTokenizer\">\n"
@@ -358,19 +333,19 @@ public class DefaultItemReader<T> implements ItemStreamReader<T> {
                         + "        </bean>\n"
                         + "      </property>\n"
                         + "    </bean>\n"
-                        + "  </property>\n"
+                        + "  </constructor-arg>\n"
                         + "</bean>\n"
                         + "================================================");
             } else if (JDBC_DB_TYPE.equalsIgnoreCase(this.readerResourceType)) {
                 LOGGER.info("======= " + stepName + " READER 설정(XML 버전) =========\n"
-                        + "<bean id=\"" + stepName + ".reader\" class=\"org.springframework.batch.item.database.JdbcCursorItemReader\" scope=\"step\">\n"
-                        + "  <property name=\"dataSource\" ref=\"dataSource\" />\n"
-                        + "  <property name=\"sql\" value=\"" + this.sql + "\" />\n"
-                        + "  <property name=\"rowMapper\">\n"
-                        + "    <bean class=\"org.springframework.jdbc.core.BeanPropertyRowMapper\" />\n"
-                        + "      <property name=\"mappedClass\" value=\"" + voType.getName() + "\">\n"
-                        + "  </bean>\n"
-                        + "</property>\n"
+                        + "<bean id=\"" + stepName + ".reader\" class=\"org.springframework.batch.infrastructure.item.database.JdbcCursorItemReader\" scope=\"step\">\n"
+                        + "  <constructor-arg index=\"0\" ref=\"dataSource\" />\n"
+                        + "  <constructor-arg index=\"1\" value=\"" + this.sql + "\" />\n"
+                        + "  <constructor-arg index=\"2\">\n"
+                        + "    <bean class=\"org.springframework.jdbc.core.BeanPropertyRowMapper\">\n"
+                        + "      <property name=\"mappedClass\" value=\"" + voType.getName() + "\" />\n"
+                        + "    </bean>\n"
+                        + "  </constructor-arg>\n"
                         + "</bean>\n"
                         + "================================================");
             }

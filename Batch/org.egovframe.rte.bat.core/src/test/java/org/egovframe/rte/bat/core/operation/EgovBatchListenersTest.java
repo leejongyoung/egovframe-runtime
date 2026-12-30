@@ -5,9 +5,10 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.ExitStatus;
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.JobInstance;
-import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.JobInstance;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.step.StepExecution;
 
 import java.time.LocalDateTime;
 
@@ -26,9 +27,7 @@ public class EgovBatchListenersTest {
     }
 
     private JobExecution jobExecution(String jobName, long executionId) {
-        JobExecution jobExecution = new JobExecution(executionId);
-        jobExecution.setJobInstance(new JobInstance(1L, jobName));
-        return jobExecution;
+        return new JobExecution(executionId, new JobInstance(1L, jobName), new JobParameters());
     }
 
     @Test
@@ -40,7 +39,7 @@ public class EgovBatchListenersTest {
         assertEquals("mdcJob", MDC.get(EgovBatchMdcListener.MDC_JOB_NAME));
         assertEquals("11", MDC.get(EgovBatchMdcListener.MDC_JOB_EXECUTION_ID));
 
-        StepExecution stepExecution = new StepExecution("step1", jobExecution);
+        StepExecution stepExecution = new StepExecution(1L, "step1", jobExecution);
         listener.beforeStep(stepExecution);
         assertEquals("step1", MDC.get(EgovBatchMdcListener.MDC_STEP_NAME));
 
@@ -60,11 +59,13 @@ public class EgovBatchListenersTest {
         jobExecution.setExitStatus(ExitStatus.COMPLETED);
         jobExecution.setStartTime(LocalDateTime.now().minusSeconds(15));
         jobExecution.setEndTime(LocalDateTime.now());
-        StepExecution step1 = jobExecution.createStepExecution("step1");
+        StepExecution step1 = new StepExecution(1L, "step1", jobExecution);
+        jobExecution.addStepExecution(step1);
         step1.setReadCount(10000);
         step1.setWriteCount(9987);
         step1.setReadSkipCount(13);
-        StepExecution step2 = jobExecution.createStepExecution("step2");
+        StepExecution step2 = new StepExecution(2L, "step2", jobExecution);
+        jobExecution.addStepExecution(step2);
         step2.setReadCount(500);
         step2.setWriteCount(500);
         step2.setFilterCount(7);
@@ -77,7 +78,7 @@ public class EgovBatchListenersTest {
 
     @Test
     public void testSummaryHandlesMissingTimesAndInstance() {
-        JobExecution jobExecution = new JobExecution(7L);
+        JobExecution jobExecution = new JobExecution(7L, null, new JobParameters());
         jobExecution.setStatus(BatchStatus.FAILED);
 
         String summary = EgovBatchSummaryListener.buildSummary(jobExecution);

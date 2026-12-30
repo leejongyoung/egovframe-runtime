@@ -4,9 +4,10 @@ import org.hsqldb.jdbc.JDBCDataSource;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.JobInstance;
-import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.JobInstance;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.step.StepExecution;
 
 import javax.sql.DataSource;
 import java.lang.reflect.InvocationTargetException;
@@ -104,9 +105,8 @@ public class EgovJdbcResourceLockTest {
     public void testStepListenerAcquiresBeforeStepAndReleasesAfterStep() {
         EgovJdbcResourceLock lock = new EgovJdbcResourceLock(dataSource);
         EgovResourceLockStepListener listener = new EgovResourceLockStepListener(lock, "step-resource");
-        JobExecution jobExecution = new JobExecution(7L);
-        jobExecution.setJobInstance(new JobInstance(3L, "lockJob"));
-        StepExecution stepExecution = new StepExecution("s1", jobExecution);
+        JobExecution jobExecution = new JobExecution(7L, new JobInstance(3L, "lockJob"), new JobParameters());
+        StepExecution stepExecution = new StepExecution(1L, "s1", jobExecution);
 
         listener.beforeStep(stepExecution);
         assertTrue(lock.isLocked("step-resource"));
@@ -122,9 +122,8 @@ public class EgovJdbcResourceLockTest {
         EgovResourceLockStepListener listener = new EgovResourceLockStepListener(lock, "busy-resource");
         listener.setWaitMillis(200L);
         listener.setPollMillis(50L);
-        JobExecution jobExecution = new JobExecution(8L);
-        jobExecution.setJobInstance(new JobInstance(4L, "blockedJob"));
-        StepExecution stepExecution = new StepExecution("s1", jobExecution);
+        JobExecution jobExecution = new JobExecution(8L, new JobInstance(4L, "blockedJob"), new JobParameters());
+        StepExecution stepExecution = new StepExecution(1L, "s1", jobExecution);
 
         assertThrows(EgovResourceLockException.class, () -> listener.beforeStep(stepExecution));
     }

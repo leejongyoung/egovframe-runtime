@@ -6,7 +6,7 @@ import org.egovframe.rte.bat.sample.example.event.EgovEmailEventNoticeTrigger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.batch.core.ExitStatus;
-import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.core.step.StepExecution;
 
 /**
  * 이벤트 알림을 호출 하는 리스너 클래스 빈으로 등록된

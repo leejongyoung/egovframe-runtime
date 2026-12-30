@@ -18,7 +18,7 @@ package org.egovframe.rte.bat.core.item.database;
 import org.egovframe.rte.bat.core.item.database.support.EgovMethodMapItemPreparedStatementSetter;
 import org.egovframe.rte.bat.core.reflection.EgovReflectionSupport;
 import org.junit.jupiter.api.Test;
-import org.springframework.batch.item.Chunk;
+import org.springframework.batch.infrastructure.item.Chunk;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.PreparedStatementCallback;
 

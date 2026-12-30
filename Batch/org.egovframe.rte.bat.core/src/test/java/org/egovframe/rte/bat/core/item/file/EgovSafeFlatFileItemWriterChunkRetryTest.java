@@ -2,11 +2,11 @@ package org.egovframe.rte.bat.core.item.file;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.batch.item.Chunk;
-import org.springframework.batch.item.ExecutionContext;
-import org.springframework.batch.item.WriteFailedException;
-import org.springframework.batch.item.file.transform.PassThroughLineAggregator;
-import org.springframework.batch.support.transaction.ResourcelessTransactionManager;
+import org.springframework.batch.infrastructure.item.Chunk;
+import org.springframework.batch.infrastructure.item.ExecutionContext;
+import org.springframework.batch.infrastructure.item.WriteFailedException;
+import org.springframework.batch.infrastructure.item.file.transform.PassThroughLineAggregator;
+import org.springframework.batch.infrastructure.support.transaction.ResourcelessTransactionManager;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -29,9 +29,8 @@ public class EgovSafeFlatFileItemWriterChunkRetryTest {
     Path tempDir;
 
     private EgovSafeFlatFileItemWriter<String> writer(File destination, long maxBytes) throws Exception {
-        EgovSafeFlatFileItemWriter<String> writer = new EgovSafeFlatFileItemWriter<>();
+        EgovSafeFlatFileItemWriter<String> writer = new EgovSafeFlatFileItemWriter<>(new PassThroughLineAggregator<>());
         writer.setResource(new FileSystemResource(destination));
-        writer.setLineAggregator(new PassThroughLineAggregator<>());
         writer.setLineSeparator("\n");
         writer.setMaxFileSizeBytes(maxBytes);
         writer.afterPropertiesSet();

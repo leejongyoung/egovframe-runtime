@@ -9,17 +9,17 @@ import org.egovframe.rte.bat.sample.domain.trade.CustomerCredit;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCreditIncreaseProcessor;
 import org.egovframe.rte.bat.support.EgovJobVariableListener;
 import org.egovframe.rte.bat.support.tasklet.TaskletJob;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.JobExecutionListener;
-import org.springframework.batch.core.Step;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.listener.JobExecutionListener;
+import org.springframework.batch.core.step.Step;
 import org.springframework.batch.core.configuration.annotation.StepScope;
 import org.springframework.batch.core.job.builder.JobBuilder;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
 import org.springframework.batch.core.step.tasklet.Tasklet;
-import org.springframework.batch.item.file.FlatFileItemReader;
-import org.springframework.batch.item.file.FlatFileItemWriter;
-import org.springframework.batch.item.file.transform.DelimitedLineAggregator;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemWriter;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineAggregator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -79,7 +79,8 @@ public class DelimitedToDelimitedJobJobVariable {
     @Bean
     public Step chunkStep() throws Exception {
         return new StepBuilder("delimitedToDelimitedStep-JobVariable", jobRepository)
-                .<CustomerCredit, CustomerCredit>chunk(2, transactionManager)
+                .<CustomerCredit, CustomerCredit>chunk(2)
+                .transactionManager(transactionManager)
                 .reader(delimitedItemReader(null)) // inputFile은 StepScope에서 주입됨
                 .processor(itemProcessor())
                 .writer(delimitedItemWriter())
@@ -99,9 +100,6 @@ public class DelimitedToDelimitedJobJobVariable {
     @StepScope
     public FlatFileItemReader<CustomerCredit> delimitedItemReader(
             @Value("#{jobParameters['inputFile']}") String inputFile) throws Exception {
-        FlatFileItemReader<CustomerCredit> reader = new FlatFileItemReader<>();
-        reader.setResource(new ClassPathResource(inputFile));
-
         EgovDelimitedLineTokenizer tokenizer = new EgovDelimitedLineTokenizer();
         tokenizer.setDelimiter(",");
 
@@ -114,8 +112,7 @@ public class DelimitedToDelimitedJobJobVariable {
         lineMapper.setLineTokenizer(tokenizer);
         lineMapper.setObjectMapper(objectMapper);
 
-        reader.setLineMapper(lineMapper);
-        return reader;
+        return new FlatFileItemReader<>(new ClassPathResource(inputFile), lineMapper);
     }
 
     @Bean
@@ -130,19 +127,15 @@ public class DelimitedToDelimitedJobJobVariable {
         String timestamp = new SimpleDateFormat("yyyyMMddHHmmssSS").format(new Date());
         String outputPath = "./target/test-outputs/csvOutput_JobVariable_" + timestamp + ".csv";
 
-        FlatFileItemWriter<CustomerCredit> writer = new FlatFileItemWriter<>();
-        writer.setResource(new FileSystemResource(outputPath));
-
         DelimitedLineAggregator<CustomerCredit> aggregator = new DelimitedLineAggregator<>();
         aggregator.setDelimiter(",");
 
-        EgovFieldExtractor extractor = new EgovFieldExtractor();
+        EgovFieldExtractor<CustomerCredit> extractor = new EgovFieldExtractor<>();
         extractor.setNames(new String[]{"name", "credit"});
         extractor.afterPropertiesSet(); // 초기화 메서드 명시적 호출
         aggregator.setFieldExtractor(extractor);
 
-        writer.setLineAggregator(aggregator);
-        return writer;
+        return new FlatFileItemWriter<>(new FileSystemResource(outputPath), aggregator);
     }
 
 }

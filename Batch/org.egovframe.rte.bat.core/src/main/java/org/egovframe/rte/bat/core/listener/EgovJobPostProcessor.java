@@ -15,8 +15,8 @@
  */
 package org.egovframe.rte.bat.core.listener;
 
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.listener.JobExecutionListenerSupport;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.listener.JobExecutionListener;
 
 /**
  * Job 단계 이후에 호출되는 메소드를 갖고 있는 클래스
@@ -32,7 +32,7 @@ import org.springframework.batch.core.listener.JobExecutionListenerSupport;
  * </pre>
  * @since 2012.06.27
  */
-public class EgovJobPostProcessor extends JobExecutionListenerSupport {
+public class EgovJobPostProcessor implements JobExecutionListener {
 
     /**
      * Job 수행 이후에 호출되는 부분

@@ -3,23 +3,23 @@ package org.egovframe.rte.bat.config.jobs;
 import org.egovframe.rte.bat.config.BatchTestConfig;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCredit;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCreditIncreaseProcessor;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.Step;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.step.Step;
 import org.springframework.batch.core.configuration.annotation.StepScope;
 import org.springframework.batch.core.job.builder.JobBuilder;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
-import org.springframework.batch.item.ItemProcessor;
-import org.springframework.batch.item.database.BeanPropertyItemSqlParameterSourceProvider;
-import org.springframework.batch.item.database.JdbcBatchItemWriter;
-import org.springframework.batch.item.database.JdbcCursorItemReader;
-import org.springframework.batch.item.file.FlatFileItemReader;
-import org.springframework.batch.item.file.FlatFileItemWriter;
-import org.springframework.batch.item.file.mapping.BeanWrapperFieldSetMapper;
-import org.springframework.batch.item.file.mapping.DefaultLineMapper;
-import org.springframework.batch.item.file.transform.BeanWrapperFieldExtractor;
-import org.springframework.batch.item.file.transform.DelimitedLineAggregator;
-import org.springframework.batch.item.file.transform.DelimitedLineTokenizer;
+import org.springframework.batch.infrastructure.item.ItemProcessor;
+import org.springframework.batch.infrastructure.item.database.BeanPropertyItemSqlParameterSourceProvider;
+import org.springframework.batch.infrastructure.item.database.JdbcBatchItemWriter;
+import org.springframework.batch.infrastructure.item.database.JdbcCursorItemReader;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemWriter;
+import org.springframework.batch.infrastructure.item.file.mapping.BeanWrapperFieldSetMapper;
+import org.springframework.batch.infrastructure.item.file.mapping.DefaultLineMapper;
+import org.springframework.batch.infrastructure.item.file.transform.BeanWrapperFieldExtractor;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineAggregator;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineTokenizer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -51,7 +51,8 @@ public class RepositoryJob {
     @Bean
     public Step jdbcStep() {
         return new StepBuilder("jdbcCursorIoStep1", jobRepository)
-                .<CustomerCredit, CustomerCredit>chunk(2, transactionManager)
+                .<CustomerCredit, CustomerCredit>chunk(2)
+                .transactionManager(transactionManager)
                 .reader(itemReaderDB())
                 .processor(itemProcessor())
                 .writer(itemWriterDB())
@@ -69,7 +70,8 @@ public class RepositoryJob {
     @Bean
     public Step delimitedStep() {
         return new StepBuilder("delimitedIostep1", jobRepository)
-                .<CustomerCredit, CustomerCredit>chunk(2, transactionManager)
+                .<CustomerCredit, CustomerCredit>chunk(2)
+                .transactionManager(transactionManager)
                 .reader(itemReaderFile(null))
                 .processor(itemProcessor())
                 .writer(itemWriterFile())
@@ -92,10 +94,8 @@ public class RepositoryJob {
     // ===== DB Reader/Writer =====
     @Bean
     public JdbcCursorItemReader<CustomerCredit> itemReaderDB() {
-        JdbcCursorItemReader<CustomerCredit> reader = new JdbcCursorItemReader<>();
-        reader.setDataSource(dataSource);
-        reader.setSql("select ID, NAME, CREDIT from CUSTOMER");
-        reader.setRowMapper(new BeanPropertyRowMapper<>(CustomerCredit.class));
+        JdbcCursorItemReader<CustomerCredit> reader = new JdbcCursorItemReader<>(dataSource,
+                "select ID, NAME, CREDIT from CUSTOMER", new BeanPropertyRowMapper<>(CustomerCredit.class));
         reader.setVerifyCursorPosition(true);
         return reader;
     }
@@ -115,9 +115,6 @@ public class RepositoryJob {
     @StepScope
     public FlatFileItemReader<CustomerCredit> itemReaderFile(
             @Value("#{jobParameters['inputFile']}") String inputFile) {
-        FlatFileItemReader<CustomerCredit> reader = new FlatFileItemReader<>();
-        reader.setResource(new FileSystemResource(inputFile));
-
         DefaultLineMapper<CustomerCredit> lineMapper = new DefaultLineMapper<>();
         DelimitedLineTokenizer tokenizer = new DelimitedLineTokenizer();
         tokenizer.setDelimiter(",");
@@ -128,25 +125,21 @@ public class RepositoryJob {
 
         lineMapper.setLineTokenizer(tokenizer);
         lineMapper.setFieldSetMapper(fieldSetMapper);
-        reader.setLineMapper(lineMapper);
-        return reader;
+
+        return new FlatFileItemReader<>(new FileSystemResource(inputFile), lineMapper);
     }
 
     @Bean
     @StepScope
     public FlatFileItemWriter<CustomerCredit> itemWriterFile() {
-        FlatFileItemWriter<CustomerCredit> writer = new FlatFileItemWriter<>();
-        writer.setResource(new FileSystemResource("./target/test-outputs/delimitedOutput.csv"));
-
         DelimitedLineAggregator<CustomerCredit> aggregator = new DelimitedLineAggregator<>();
         aggregator.setDelimiter(",");
 
-        BeanWrapperFieldExtractor<CustomerCredit> extractor = new BeanWrapperFieldExtractor<>();
-        extractor.setNames(new String[]{"name", "credit"});
+        BeanWrapperFieldExtractor<CustomerCredit> extractor = new BeanWrapperFieldExtractor<>("name", "credit");
 
         aggregator.setFieldExtractor(extractor);
-        writer.setLineAggregator(aggregator);
-        return writer;
+
+        return new FlatFileItemWriter<>(new FileSystemResource("./target/test-outputs/delimitedOutput.csv"), aggregator);
     }
 
 }

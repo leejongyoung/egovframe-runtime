@@ -1,7 +1,7 @@
 package org.egovframe.rte.bat.sample.domain.trade;
 
-import org.springframework.batch.item.ItemProcessor;
-import org.springframework.batch.item.validator.ValidationException;
+import org.springframework.batch.infrastructure.item.ItemProcessor;
+import org.springframework.batch.infrastructure.item.validator.ValidationException;
 
 /**
  * TradeProcessor

@@ -4,20 +4,17 @@ import org.egovframe.rte.bat.config.BatchTestConfig;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCredit;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCreditIncreaseProcessor;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCreditRowMapper;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.Step;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.step.Step;
 import org.springframework.batch.core.configuration.annotation.StepScope;
 import org.springframework.batch.core.job.builder.JobBuilder;
-import org.springframework.batch.core.launch.JobLauncher;
-import org.springframework.batch.core.launch.support.TaskExecutorJobLauncher;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
-import org.springframework.batch.item.ItemProcessor;
-import org.springframework.batch.item.database.BeanPropertyItemSqlParameterSourceProvider;
-import org.springframework.batch.item.database.JdbcBatchItemWriter;
-import org.springframework.batch.item.database.JdbcPagingItemReader;
-import org.springframework.batch.item.database.support.SqlPagingQueryProviderFactoryBean;
-import org.springframework.batch.test.JobLauncherTestUtils;
+import org.springframework.batch.infrastructure.item.ItemProcessor;
+import org.springframework.batch.infrastructure.item.database.BeanPropertyItemSqlParameterSourceProvider;
+import org.springframework.batch.infrastructure.item.database.JdbcBatchItemWriter;
+import org.springframework.batch.infrastructure.item.database.JdbcPagingItemReader;
+import org.springframework.batch.infrastructure.item.database.support.SqlPagingQueryProviderFactoryBean;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -45,7 +42,6 @@ public class JdbcPagingIoJob {
     @Autowired
     private PlatformTransactionManager transactionManager;
 
-
     @Bean
     public CustomerCreditRowMapper customerCreditRowMapper() {
         return new CustomerCreditRowMapper();
@@ -67,13 +63,10 @@ public class JdbcPagingIoJob {
         parameterValues.put("statusCode", "PE");
         parameterValues.put("type", "COLLECTION"); // 주석 처리 가능: where 절엔 사용되지 않음
 
-        JdbcPagingItemReader<CustomerCredit> reader = new JdbcPagingItemReader<>();
-        reader.setDataSource(dataSource);
-        reader.setQueryProvider(queryProviderFactory.getObject());
+        JdbcPagingItemReader<CustomerCredit> reader = new JdbcPagingItemReader<>(dataSource, queryProviderFactory.getObject());
         reader.setRowMapper(customerCreditRowMapper());
         reader.setPageSize(2);
         reader.setParameterValues(parameterValues);
-        reader.afterPropertiesSet();
         return reader;
     }
 
@@ -95,7 +88,8 @@ public class JdbcPagingIoJob {
     @Bean
     public Step jdbcPagingStep() throws Exception {
         return new StepBuilder("jdbcPagingIoStep1", jobRepository)
-                .<CustomerCredit, CustomerCredit>chunk(2, transactionManager)
+                .<CustomerCredit, CustomerCredit>chunk(2)
+                .transactionManager(transactionManager)
                 .reader(itemReader(null))
                 .processor(itemProcessor())
                 .writer(itemWriter())
@@ -107,23 +101,6 @@ public class JdbcPagingIoJob {
         return new JobBuilder("jdbcPagingIoJob", jobRepository)
                 .start(jdbcPagingStep())
                 .build();
-    }
-
-    @Bean
-    public JobLauncher jobLauncher() throws Exception {
-        TaskExecutorJobLauncher jobLauncher = new TaskExecutorJobLauncher();
-        jobLauncher.setJobRepository(jobRepository);
-        jobLauncher.afterPropertiesSet();
-        return jobLauncher;
-    }
-
-    @Bean
-    public JobLauncherTestUtils jobLauncherTestUtils() throws Exception {
-        JobLauncherTestUtils testUtils = new JobLauncherTestUtils();
-        testUtils.setJobLauncher(jobLauncher());
-        testUtils.setJob(jdbcPagingIoJobBean());
-        testUtils.setJobRepository(jobRepository);
-        return testUtils;
     }
 
 }

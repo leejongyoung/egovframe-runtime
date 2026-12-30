@@ -1,8 +1,9 @@
 package org.egovframe.rte.bat.core.listener;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.batch.core.ChunkListener;
+import org.springframework.batch.core.listener.ChunkListener;
 import org.springframework.batch.core.scope.context.ChunkContext;
+import org.springframework.batch.infrastructure.item.Chunk;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -30,7 +31,7 @@ public class EgovChunkProcessorTest {
     public void testBeforeChunkIsInvokedThroughChunkListener() {
         final AtomicBoolean called = new AtomicBoolean(false);
 
-        ChunkListener listener = new EgovChunkPreProcessor() {
+        ChunkListener<Object, Object> listener = new EgovChunkPreProcessor() {
             @Override
             public void beforeChunk() {
                 called.set(true);
@@ -41,6 +42,10 @@ public class EgovChunkProcessorTest {
         listener.beforeChunk(new ChunkContext(null));
 
         assertTrue(called.get(), "EgovChunkPreProcessor 의 beforeChunk 확장점이 호출되지 않았다.");
+
+        called.set(false);
+        listener.beforeChunk(Chunk.of("input"));
+        assertTrue(called.get(), "Chunk 입력 시 beforeChunk 확장점이 호출되지 않았습니다.");
     }
 
     /**
@@ -51,7 +56,7 @@ public class EgovChunkProcessorTest {
     public void testAfterChunkIsInvokedThroughChunkListener() {
         final AtomicBoolean called = new AtomicBoolean(false);
 
-        ChunkListener listener = new EgovChunkPostProcessor() {
+        ChunkListener<Object, Object> listener = new EgovChunkPostProcessor() {
             @Override
             public void afterChunk() {
                 called.set(true);
@@ -61,6 +66,10 @@ public class EgovChunkProcessorTest {
         listener.afterChunk(new ChunkContext(null));
 
         assertTrue(called.get(), "EgovChunkPostProcessor 의 afterChunk 확장점이 호출되지 않았다.");
+
+        called.set(false);
+        listener.afterChunk(Chunk.of("output"));
+        assertTrue(called.get(), "Chunk 출력 시 afterChunk 확장점이 호출되지 않았습니다.");
     }
 
 }

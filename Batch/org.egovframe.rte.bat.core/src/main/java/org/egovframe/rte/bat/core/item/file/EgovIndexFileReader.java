@@ -18,11 +18,11 @@ package org.egovframe.rte.bat.core.item.file;
 import org.apache.commons.lang3.ArrayUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.core.annotation.BeforeStep;
-import org.springframework.batch.item.*;
-import org.springframework.batch.item.file.FlatFileItemReader;
-import org.springframework.batch.item.file.mapping.DefaultLineMapper;
+import org.springframework.batch.infrastructure.item.*;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
+import org.springframework.batch.infrastructure.item.file.mapping.DefaultLineMapper;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.ResourceLoader;
 
@@ -128,11 +128,8 @@ public class EgovIndexFileReader<T> implements ItemStreamReader<T> {
     // 2026.02.28 KISA 보안취약점 조치
     // Index 파일용 단일 Reader 생성 - Reader 생성 실패 시 자원 해제
     private void makeIndexItemReader() throws ItemStreamException {
-        this.reader = new FlatFileItemReader<T>();
         try {
-            ((FlatFileItemReader<T>) this.reader).setLineMapper(lineMapper);
-            ((FlatFileItemReader<T>) this.reader).setResource(resource);
-            ((FlatFileItemReader<T>) this.reader).afterPropertiesSet();
+            this.reader = new FlatFileItemReader<>(resource, lineMapper);
         } catch (IllegalStateException e) {
             closeReaderOnFailure();
             throw new ItemStreamException("[" + e.getClass().getSimpleName() + "] FlatFileItemReader 설정이 완료되지 않았습니다. : " + e.getMessage(), e);

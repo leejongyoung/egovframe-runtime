@@ -1,6 +1,5 @@
 package org.egovframe.rte.bat.config.jobs;
 
-import io.micrometer.core.instrument.config.validate.ValidationException;
 import org.egovframe.rte.bat.config.BatchTestConfig;
 import org.egovframe.rte.bat.sample.domain.trade.Trade;
 import org.egovframe.rte.bat.sample.domain.trade.TradeProcessor;
@@ -9,8 +8,8 @@ import org.egovframe.rte.bat.sample.example.listener.EgovSkipCheckingListener;
 import org.egovframe.rte.bat.sample.example.support.EgovErrorLogTasklet;
 import org.egovframe.rte.bat.sample.example.support.EgovItemTrackingTradeItemWriter;
 import org.egovframe.rte.bat.sample.example.support.EgovSkipCheckingDecider;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.Step;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.step.Step;
 import org.springframework.batch.core.configuration.annotation.StepScope;
 import org.springframework.batch.core.job.builder.JobBuilder;
 import org.springframework.batch.core.job.flow.JobExecutionDecider;
@@ -18,9 +17,10 @@ import org.springframework.batch.core.listener.ExecutionContextPromotionListener
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
 import org.springframework.batch.core.step.tasklet.Tasklet;
-import org.springframework.batch.item.WriteFailedException;
-import org.springframework.batch.item.database.JdbcCursorItemReader;
-import org.springframework.batch.item.file.FlatFileParseException;
+import org.springframework.batch.infrastructure.item.WriteFailedException;
+import org.springframework.batch.infrastructure.item.database.JdbcCursorItemReader;
+import org.springframework.batch.infrastructure.item.file.FlatFileParseException;
+import org.springframework.batch.infrastructure.item.validator.ValidationException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -50,13 +50,13 @@ public class SkipSampleJob {
     @Bean
     public Step step1() {
         return new StepBuilder("step1", jobRepository)
-                .<Trade, Trade>chunk(3, transactionManager)
+                .<Trade, Trade>chunk(3)
+                .transactionManager(transactionManager)
                 .reader(tradeSqlItemReader())
                 .processor(tradeProcessor())
                 .writer(tradeItemWriter())
                 .faultTolerant()
-                .skip(FlatFileParseException.class)
-                .skip(WriteFailedException.class)
+                .skip(FlatFileParseException.class, WriteFailedException.class)
                 .skipLimit(10)
                 .listener(new EgovSkipCheckingListener())
                 .listener(promotionListener())
@@ -66,14 +66,13 @@ public class SkipSampleJob {
     @Bean
     public Step step2() {
         return new StepBuilder("step2", jobRepository)
-                .<Trade, Trade>chunk(2, transactionManager)
+                .<Trade, Trade>chunk(2)
+                .transactionManager(transactionManager)
                 .reader(tradeSqlItemReader())
                 .processor(tradeProcessorFailure())
                 .writer(tradeItemWriter())
                 .faultTolerant()
-                .skip(ValidationException.class)
-                .skip(IOException.class)
-                .noRollback(ValidationException.class)
+                .skip(ValidationException.class, IOException.class)
                 .skipLimit(10)
                 .listener(new EgovSkipCheckingListener())
                 .listener(promotionListener())
@@ -112,11 +111,9 @@ public class SkipSampleJob {
     @Bean
     @StepScope
     public JdbcCursorItemReader<Trade> tradeSqlItemReader() {
-        JdbcCursorItemReader<Trade> reader = new JdbcCursorItemReader<>();
-        reader.setDataSource(dataSource);
-        reader.setSql("SELECT isin, quantity, price, customer, id, version from TRADE order by id");
+        JdbcCursorItemReader<Trade> reader = new JdbcCursorItemReader<>(dataSource,
+                "SELECT isin, quantity, price, customer, id, version from TRADE order by id", tradeRowMapper());
         reader.setVerifyCursorPosition(true);
-        reader.setRowMapper(tradeRowMapper());
         return reader;
     }
 

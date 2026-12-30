@@ -1,6 +1,6 @@
 package org.egovframe.rte.bat.mapper;
 
-import org.springframework.batch.item.ItemProcessor;
+import org.springframework.batch.infrastructure.item.ItemProcessor;
 
 import java.math.BigDecimal;
 

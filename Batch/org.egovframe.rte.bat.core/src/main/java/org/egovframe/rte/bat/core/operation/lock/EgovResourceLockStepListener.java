@@ -18,8 +18,8 @@ package org.egovframe.rte.bat.core.operation.lock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.batch.core.ExitStatus;
-import org.springframework.batch.core.StepExecution;
-import org.springframework.batch.core.StepExecutionListener;
+import org.springframework.batch.core.step.StepExecution;
+import org.springframework.batch.core.listener.StepExecutionListener;
 
 /**
  * Step 시작 전에 자원 락을 얻고 종료 시 해제하는 {@link StepExecutionListener}.

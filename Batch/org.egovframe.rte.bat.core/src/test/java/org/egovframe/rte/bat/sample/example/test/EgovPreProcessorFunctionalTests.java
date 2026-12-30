@@ -5,14 +5,17 @@ import org.egovframe.rte.bat.sample.domain.trade.CustomerCredit;
 import org.egovframe.rte.bat.sample.test.EgovAbstractIoSampleTests;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.JobParameters;
-import org.springframework.batch.core.JobParametersBuilder;
-import org.springframework.batch.item.ItemReader;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.job.parameters.JobParametersBuilder;
+import org.springframework.batch.infrastructure.item.ItemReader;
 import org.springframework.batch.test.JobLauncherTestUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
+
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -33,6 +36,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 @ExtendWith(SpringExtension.class)
 @ContextConfiguration(classes = PreProcessorJob.class)
 public class EgovPreProcessorFunctionalTests extends EgovAbstractIoSampleTests {
+
+    @TempDir
+    static Path outputDir;
 
     @Autowired
     private JobLauncherTestUtils jobLauncherTestUtils;
@@ -61,7 +67,7 @@ public class EgovPreProcessorFunctionalTests extends EgovAbstractIoSampleTests {
     protected JobParameters getUniqueJobParameters() {
         return new JobParametersBuilder(super.getUniqueJobParameters())
                 .addString("inputFile", "META-INF/spring/delimited.csv")
-                .addString("outputFile", "./target/test-outputs/delimitedOutput.csv")
+                .addString("outputFile", outputDir.resolve("delimitedOutput.csv").toString())
                 .toJobParameters();
     }
 

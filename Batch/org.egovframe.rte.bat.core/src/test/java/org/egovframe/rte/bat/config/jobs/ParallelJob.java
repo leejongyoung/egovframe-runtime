@@ -3,6 +3,7 @@ package org.egovframe.rte.bat.config.jobs;
 import org.egovframe.rte.bat.config.BatchTestConfig;
 import org.egovframe.rte.bat.sample.domain.trade.*;
 import org.egovframe.rte.bat.sample.example.support.EgovLogAdvice;
+import org.egovframe.rte.bat.sample.example.support.EgovProcessIndicatorItemWrapper;
 import org.egovframe.rte.bat.sample.example.support.EgovStagingItemProcessor;
 import org.egovframe.rte.bat.sample.example.support.EgovStagingItemReader;
 import org.egovframe.rte.bat.sample.example.support.EgovStagingItemWriter;
@@ -11,29 +12,26 @@ import org.springframework.aop.AfterReturningAdvice;
 import org.springframework.aop.aspectj.AspectJExpressionPointcut;
 import org.springframework.aop.framework.adapter.AfterReturningAdviceInterceptor;
 import org.springframework.aop.support.DefaultPointcutAdvisor;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.Step;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.step.Step;
 import org.springframework.batch.core.job.builder.JobBuilder;
-import org.springframework.batch.core.launch.JobLauncher;
-import org.springframework.batch.core.launch.support.TaskExecutorJobLauncher;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
-import org.springframework.batch.item.Chunk;
-import org.springframework.batch.item.ItemProcessor;
-import org.springframework.batch.item.ItemReader;
-import org.springframework.batch.item.ItemWriter;
-import org.springframework.batch.item.file.FlatFileItemReader;
-import org.springframework.batch.item.file.mapping.DefaultLineMapper;
-import org.springframework.batch.item.file.transform.FixedLengthTokenizer;
-import org.springframework.batch.item.file.transform.Range;
-import org.springframework.batch.test.JobLauncherTestUtils;
+import org.springframework.batch.infrastructure.item.Chunk;
+import org.springframework.batch.infrastructure.item.ItemProcessor;
+import org.springframework.batch.infrastructure.item.ItemReader;
+import org.springframework.batch.infrastructure.item.ItemWriter;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
+import org.springframework.batch.infrastructure.item.file.mapping.DefaultLineMapper;
+import org.springframework.batch.infrastructure.item.file.transform.FixedLengthTokenizer;
+import org.springframework.batch.infrastructure.item.file.transform.Range;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
-import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.jdbc.support.incrementer.DataFieldMaxValueIncrementer;
 import org.springframework.jdbc.support.incrementer.HsqlMaxValueIncrementer;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -50,7 +48,6 @@ public class ParallelJob {
     @Autowired
     private JobRepository jobRepository;
 
-
     @Autowired
     private DataSource dataSource;
 
@@ -60,7 +57,8 @@ public class ParallelJob {
     @Bean
     public Step stagingStep() {
         return new StepBuilder("staging", jobRepository)
-                .<Trade, Trade>chunk(2, transactionManager)
+                .<Trade, Trade>chunk(2)
+                .transactionManager(transactionManager)
                 .reader(fileItemReader())
                 .writer(stagingItemWriter())
                 .build();
@@ -69,7 +67,8 @@ public class ParallelJob {
     @Bean
     public Step loadingStep() {
         return new StepBuilder("loading", jobRepository)
-                .<Trade, Trade>chunk(3, transactionManager)
+                .<EgovProcessIndicatorItemWrapper<Trade>, Trade>chunk(3)
+                .transactionManager(transactionManager)
                 .reader(stagingReader())
                 .processor(stagingProcessor())
                 .writer(tradeWriter())
@@ -87,19 +86,14 @@ public class ParallelJob {
 
     @Bean
     public ItemReader<Trade> fileItemReader() {
-        FlatFileItemReader<Trade> reader = new FlatFileItemReader<>();
-        reader.setResource(new ClassPathResource("META-INF/spring/teststream.ImportTradeDataStep.txt"));
-
-        FixedLengthTokenizer tokenizer = new FixedLengthTokenizer();
+        FixedLengthTokenizer tokenizer = new FixedLengthTokenizer(new Range(1, 12), new Range(13, 15), new Range(16, 20), new Range(21, 29));
         tokenizer.setNames("ISIN", "Quantity", "Price", "Customer");
-        tokenizer.setColumns(new Range(1, 12), new Range(13, 15), new Range(16, 20), new Range(21, 29));
 
         DefaultLineMapper<Trade> lineMapper = new DefaultLineMapper<>();
         lineMapper.setLineTokenizer(tokenizer);
         lineMapper.setFieldSetMapper(new TradeFieldSetMapper());
 
-        reader.setLineMapper(lineMapper);
-        return reader;
+        return new FlatFileItemReader<>(new ClassPathResource("META-INF/spring/teststream.ImportTradeDataStep.txt"), lineMapper);
     }
 
     @Bean
@@ -116,15 +110,15 @@ public class ParallelJob {
     }
 
     @Bean
-    public ItemReader<Trade> stagingReader() {
-        EgovStagingItemReader reader = new EgovStagingItemReader();
+    public ItemReader<EgovProcessIndicatorItemWrapper<Trade>> stagingReader() {
+        EgovStagingItemReader<Trade> reader = new EgovStagingItemReader<>();
         reader.setDataSource(dataSource);
         return reader;
     }
 
     @Bean
-    public ItemProcessor<Trade, Trade> stagingProcessor() {
-        EgovStagingItemProcessor processor = new EgovStagingItemProcessor();
+    public ItemProcessor<EgovProcessIndicatorItemWrapper<Trade>, Trade> stagingProcessor() {
+        EgovStagingItemProcessor<Trade> processor = new EgovStagingItemProcessor<>();
         processor.setDataSource(dataSource);
         return processor;
     }
@@ -145,7 +139,7 @@ public class ParallelJob {
     }
 
     @Bean
-    public TaskExecutor taskExecutor() {
+    public AsyncTaskExecutor taskExecutor() {
         return new SimpleAsyncTaskExecutor();
     }
 
@@ -175,25 +169,8 @@ public class ParallelJob {
     @Bean
     public Advisor loggingAdvisor() {
         AspectJExpressionPointcut pointcut = new AspectJExpressionPointcut();
-        pointcut.setExpression("execution(* org.springframework.batch.item.ItemWriter+.write(..))");
+        pointcut.setExpression("execution(* org.springframework.batch.infrastructure.item.ItemWriter+.write(..))");
         return new DefaultPointcutAdvisor(pointcut, new AfterReturningAdviceInterceptor((AfterReturningAdvice) egovLogAdvice()));
-    }
-
-    @Bean
-    public JobLauncher jobLauncher() throws Exception {
-        TaskExecutorJobLauncher jobLauncher = new TaskExecutorJobLauncher();
-        jobLauncher.setJobRepository(jobRepository);
-        jobLauncher.afterPropertiesSet();
-        return jobLauncher;
-    }
-
-    @Bean
-    public JobLauncherTestUtils jobLauncherTestUtils() throws Exception {
-        JobLauncherTestUtils testUtils = new JobLauncherTestUtils();
-        testUtils.setJobLauncher(jobLauncher());
-        testUtils.setJob(parallelJobBean());
-        testUtils.setJobRepository(jobRepository);
-        return testUtils;
     }
 
 }

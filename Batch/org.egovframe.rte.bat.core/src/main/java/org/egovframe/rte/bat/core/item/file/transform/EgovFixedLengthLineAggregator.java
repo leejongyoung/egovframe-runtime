@@ -15,7 +15,7 @@
  */
 package org.egovframe.rte.bat.core.item.file.transform;
 
-import org.springframework.batch.item.file.transform.ExtractorLineAggregator;
+import org.springframework.batch.infrastructure.item.file.transform.ExtractorLineAggregator;
 import org.springframework.util.Assert;
 
 import java.util.ArrayList;

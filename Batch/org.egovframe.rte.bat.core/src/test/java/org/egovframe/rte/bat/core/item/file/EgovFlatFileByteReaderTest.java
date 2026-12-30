@@ -2,10 +2,10 @@ package org.egovframe.rte.bat.core.item.file;
 
 import org.egovframe.rte.bat.core.item.file.mapping.EgovByteLineMapper;
 import org.junit.jupiter.api.Test;
-import org.springframework.batch.item.ExecutionContext;
-import org.springframework.batch.item.file.FlatFileItemReader;
-import org.springframework.batch.item.file.mapping.PassThroughLineMapper;
-import org.springframework.batch.item.support.CompositeItemStream;
+import org.springframework.batch.infrastructure.item.ExecutionContext;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
+import org.springframework.batch.infrastructure.item.file.mapping.PassThroughLineMapper;
+import org.springframework.batch.infrastructure.item.support.CompositeItemStream;
 import org.springframework.core.io.ByteArrayResource;
 
 import java.nio.charset.StandardCharsets;
@@ -126,10 +126,8 @@ public class EgovFlatFileByteReaderTest {
     }
 
     private FlatFileItemReader<String> newFlatFileReader() {
-        FlatFileItemReader<String> reader = new FlatFileItemReader<>();
-        reader.setResource(new ByteArrayResource("1\n2\n3\n4\n".getBytes(StandardCharsets.US_ASCII)));
-        reader.setLineMapper(new PassThroughLineMapper());
-        return reader;
+        return new FlatFileItemReader<>(new ByteArrayResource("1\n2\n3\n4\n".getBytes(StandardCharsets.US_ASCII)),
+                new PassThroughLineMapper());
     }
 
 }

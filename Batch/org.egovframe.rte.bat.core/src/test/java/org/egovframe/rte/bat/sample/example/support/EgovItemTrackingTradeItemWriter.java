@@ -1,8 +1,8 @@
 package org.egovframe.rte.bat.sample.example.support;
 
 import org.egovframe.rte.bat.sample.domain.trade.Trade;
-import org.springframework.batch.item.Chunk;
-import org.springframework.batch.item.ItemWriter;
+import org.springframework.batch.infrastructure.item.Chunk;
+import org.springframework.batch.infrastructure.item.ItemWriter;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;

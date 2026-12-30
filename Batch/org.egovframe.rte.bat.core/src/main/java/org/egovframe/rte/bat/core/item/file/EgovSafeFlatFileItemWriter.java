@@ -19,14 +19,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.ExitStatus;
-import org.springframework.batch.core.StepExecution;
-import org.springframework.batch.core.StepExecutionListener;
-import org.springframework.batch.item.Chunk;
-import org.springframework.batch.item.ExecutionContext;
-import org.springframework.batch.item.ItemStreamException;
-import org.springframework.batch.item.WriteFailedException;
-import org.springframework.batch.item.file.FlatFileItemWriter;
-import org.springframework.batch.item.file.transform.LineAggregator;
+import org.springframework.batch.core.step.StepExecution;
+import org.springframework.batch.core.listener.StepExecutionListener;
+import org.springframework.batch.infrastructure.item.Chunk;
+import org.springframework.batch.infrastructure.item.ExecutionContext;
+import org.springframework.batch.infrastructure.item.ItemStreamException;
+import org.springframework.batch.infrastructure.item.WriteFailedException;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemWriter;
+import org.springframework.batch.infrastructure.item.file.transform.LineAggregator;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.WritableResource;
 
@@ -54,7 +54,7 @@ import java.nio.file.StandardCopyOption;
  * <pre>
  * &lt;bean id="safeWriter" class="org.egovframe.rte.bat.core.item.file.EgovSafeFlatFileItemWriter" scope="step"&gt;
  *     &lt;property name="resource" value="file:/data/batch/out/daily.dat"/&gt;
- *     &lt;property name="lineAggregator" ref="lineAggregator"/&gt;
+ *     &lt;constructor-arg ref="lineAggregator"/&gt;
  *     &lt;property name="maxFileSizeBytes" value="1073741824"/&gt;
  * &lt;/bean&gt;
  * </pre>
@@ -87,7 +87,9 @@ public class EgovSafeFlatFileItemWriter<T> extends FlatFileItemWriter<T> impleme
     private File finalFile;
     private File tmpFile;
 
-    public EgovSafeFlatFileItemWriter() {
+    public EgovSafeFlatFileItemWriter(LineAggregator<T> lineAggregator) {
+        super(lineAggregator);
+        this.sizeCheckAggregator = lineAggregator;
         // 실패 시 임시 파일을 지우는 정책과 재시작 이어쓰기는 양립하지 않는다 — 전체 재실행 전제
         setSaveState(false);
         super.setEncoding(encoding);

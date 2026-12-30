@@ -2,9 +2,10 @@ package org.egovframe.rte.bat.core.launch.support;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.batch.core.BatchStatus;
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.JobInstance;
-import org.springframework.batch.core.explore.JobExplorer;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.JobInstance;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.repository.explore.JobExplorer;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
@@ -51,7 +52,7 @@ class EgovCommandLineRunnerExeStartTest {
 		String jobName = "sampleJob"; // 숫자가 아니어야 페이징 조회 경로로 진입
 
 		JobInstance instance = new JobInstance(1L, jobName);
-		JobExecution failed = new JobExecution(10L);
+		JobExecution failed = new JobExecution(10L, instance, new JobParameters());
 		failed.setStatus(BatchStatus.FAILED); // STOPPING보다 상위
 
 		EgovCommandLineRunner runner = new EgovCommandLineRunner();

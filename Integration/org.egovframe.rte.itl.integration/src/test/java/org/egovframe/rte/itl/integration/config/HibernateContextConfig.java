@@ -6,8 +6,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
-import org.springframework.orm.hibernate5.HibernateTransactionManager;
-import org.springframework.orm.hibernate5.LocalSessionFactoryBean;
+import org.springframework.orm.jpa.hibernate.HibernateTransactionManager;
+import org.springframework.orm.jpa.hibernate.LocalSessionFactoryBean;
 
 import javax.sql.DataSource;
 import java.util.Properties;
@@ -27,8 +27,6 @@ public class HibernateContextConfig {
         Properties properties = new Properties();
         properties.put("hibernate.format_sql", "false");
         properties.put("hibernate.hbm2ddl.auto", "create-drop");
-        properties.put("hibernate.id.new_generator_mappings", "true");
-        properties.put("hibernate.dialect", "org.hibernate.dialect.HSQLDialect");
 
         LocalSessionFactoryBean factoryBean = new LocalSessionFactoryBean();
         factoryBean.setDataSource(dataSource());
@@ -47,9 +45,7 @@ public class HibernateContextConfig {
 
     @Bean(name = "transactionManager")
     public HibernateTransactionManager transactionManager(SessionFactory sessionFactory) {
-        HibernateTransactionManager txManager = new HibernateTransactionManager();
-        txManager.setSessionFactory(sessionFactory);
-        return txManager;
+        return new HibernateTransactionManager(sessionFactory);
     }
 
     @Bean(name = "hibernateIntegrationDefinitionDao")

@@ -7,21 +7,13 @@ import org.springframework.aop.Advisor;
 import org.springframework.aop.aspectj.AspectJExpressionPointcut;
 import org.springframework.aop.framework.autoproxy.DefaultAdvisorAutoProxyCreator;
 import org.springframework.aop.support.DefaultPointcutAdvisor;
-import org.springframework.batch.core.configuration.JobRegistry;
-import org.springframework.batch.core.configuration.annotation.EnableBatchProcessing;
-import org.springframework.batch.core.configuration.support.MapJobRegistry;
-import org.springframework.batch.core.explore.JobExplorer;
-import org.springframework.batch.core.explore.support.JobExplorerFactoryBean;
-import org.springframework.batch.core.launch.JobLauncher;
+import org.springframework.batch.core.configuration.support.ScopeConfiguration;
 import org.springframework.batch.core.launch.JobOperator;
-import org.springframework.batch.core.launch.support.SimpleJobOperator;
-import org.springframework.batch.core.launch.support.TaskExecutorJobLauncher;
 import org.springframework.batch.core.repository.JobRepository;
-import org.springframework.batch.core.repository.support.JobRepositoryFactoryBean;
-import org.springframework.batch.test.JobLauncherTestUtils;
+import org.springframework.batch.core.repository.support.JdbcJobRepositoryFactoryBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.EnableAspectJAutoProxy;
+import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.PropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
@@ -42,8 +34,7 @@ import javax.sql.DataSource;
 import java.util.Collections;
 
 @Configuration
-@EnableAspectJAutoProxy
-@EnableBatchProcessing
+@Import({ScopeConfiguration.class, SimpleJobLauncherConfig.class})
 @PropertySource("classpath:META-INF/properties/globals.properties")
 public class BatchTestConfig {
 
@@ -111,8 +102,10 @@ public class BatchTestConfig {
      * 해당 빈을 사용자가 직접적으로 사용하지 않고도 Advisor의 Advice가 적용된 결과를 얻을 수 있게 함
      */
     @Bean
-    public DefaultAdvisorAutoProxyCreator defaultAdvisorAutoProxyCreator() {
-        return new DefaultAdvisorAutoProxyCreator();
+    public static DefaultAdvisorAutoProxyCreator defaultAdvisorAutoProxyCreator() {
+        DefaultAdvisorAutoProxyCreator creator = new DefaultAdvisorAutoProxyCreator();
+        creator.setProxyTargetClass(true);
+        return creator;
     }
 
     /**
@@ -136,76 +129,19 @@ public class BatchTestConfig {
      * JobInstance, JobExecution, StepExecution 등을 DB에 저장
      * Job 재시작, 중단, 완료 상태 등을 관리
      */
-    @Bean
-    public JobRepository jobRepository(DataSource dataSource, PlatformTransactionManager transactionManager) throws Exception {
-        JobRepositoryFactoryBean factory = new JobRepositoryFactoryBean();
+    @Bean({"jobRepository", "jobExplorer"})
+    public JdbcJobRepositoryFactoryBean jobRepository(DataSource dataSource, PlatformTransactionManager transactionManager) {
+        JdbcJobRepositoryFactoryBean factory = new JdbcJobRepositoryFactoryBean();
         factory.setDataSource(dataSource);
         factory.setTransactionManager(transactionManager);
         factory.setDatabaseType("HSQL");
         factory.setMaxVarCharLength(1000);
-        factory.afterPropertiesSet();
-        return factory.getObject();
-    }
-
-    /**
-     * Spring Batch의 Job 실행 트리거 역할
-     */
-    @Bean
-    public JobLauncher jobLauncher(JobRepository jobRepository) throws Exception {
-        TaskExecutorJobLauncher launcher = new TaskExecutorJobLauncher();
-        launcher.setJobRepository(jobRepository);
-        return launcher;
-    }
-
-    /**
-     * Spring Batch에서 Job 이름(String) → Job 인스턴스(Job) 를 매핑해주는 컴포넌트
-     * Job 객체를 저장하고 조회하거나 JobOperator나 REST API 기반 배치 실행 관리 도구에서 사용
-     */
-    @Bean
-    public JobRegistry jobRegistry() {
-        return new MapJobRegistry();
-    }
-
-    /**
-     * Spring Batch의 메타데이터 테이블(job, step 실행 이력 등)에 대한 읽기 전용 역할
-     */
-    @Bean
-    public JobExplorer jobExplorer(DataSource dataSource, PlatformTransactionManager transactionManager) throws Exception {
-        JobExplorerFactoryBean factory = new JobExplorerFactoryBean();
-        factory.setDataSource(dataSource);
-        factory.setTransactionManager(transactionManager);
-        factory.afterPropertiesSet();
-        return factory.getObject();
-    }
-
-    /**
-     * Spring Batch에서 Job 실행, 중단, 재시작, 상태 조회 등 배치 작업을
-     * 프로그래밍 방식 또는 외부에서 제어할 수 있음
-     */
-    @Bean
-    public JobOperator jobOperator(JobExplorer jobExplorer,
-                                   JobRepository jobRepository,
-                                   JobRegistry jobRegistry,
-                                   JobLauncher jobLauncher) {
-        SimpleJobOperator operator = new SimpleJobOperator();
-        operator.setJobExplorer(jobExplorer);
-        operator.setJobRepository(jobRepository);
-        operator.setJobRegistry(jobRegistry);
-        operator.setJobLauncher(jobLauncher);
-        return operator;
-    }
-
-    /**
-     * 테스트 환경에서 Spring Batch Job과 Step을 실행하고 결과를 검증하는 데 사용
-     */
-    @Bean
-    public JobLauncherTestUtils jobLauncherTestUtils() {
-        return new JobLauncherTestUtils();
+        return factory;
     }
 
     @Bean
-    public EgovBatchRunner egovBatchRunner(JobExplorer jobExplorer, JobRepository jobRepository, JobOperator jobOperator) {
-        return new EgovBatchRunner(jobOperator, jobExplorer, jobRepository);
+    public EgovBatchRunner egovBatchRunner(JobRepository jobRepository, JobOperator jobOperator) {
+        return new EgovBatchRunner(jobOperator, jobRepository, jobRepository);
     }
 
     @Bean

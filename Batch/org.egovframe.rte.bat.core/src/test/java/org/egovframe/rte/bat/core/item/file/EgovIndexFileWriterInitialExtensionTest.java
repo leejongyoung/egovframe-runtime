@@ -3,8 +3,7 @@ package org.egovframe.rte.bat.core.item.file;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.test.MetaDataInstanceFactory;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -32,7 +31,7 @@ class EgovIndexFileWriterInitialExtensionTest {
     private String resolveFilename(String indexResource) throws Exception {
         EgovIndexFileWriter<Object> writer = new EgovIndexFileWriter<>();
         writer.setIndexResource(indexResource);
-        writer.beforeStep(new StepExecution("indexFileWriterStep", new JobExecution(1L)));
+        writer.beforeStep(MetaDataInstanceFactory.createStepExecution("indexFileWriterStep", 1L));
 
         assertNotNull(writer.getResource(), "resource가 설정되어야 한다");
         return writer.getResource().getFilename();

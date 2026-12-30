@@ -3,21 +3,18 @@ package org.egovframe.rte.bat.config.jobs;
 import org.egovframe.rte.bat.config.BatchTestConfig;
 import org.egovframe.rte.bat.sample.domain.trade.*;
 import org.egovframe.rte.bat.sample.example.support.EgovErrorLogTasklet;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.Step;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.step.Step;
 import org.springframework.batch.core.configuration.annotation.StepScope;
 import org.springframework.batch.core.job.builder.JobBuilder;
-import org.springframework.batch.core.launch.JobLauncher;
-import org.springframework.batch.core.launch.support.TaskExecutorJobLauncher;
 import org.springframework.batch.core.listener.ExecutionContextPromotionListener;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
-import org.springframework.batch.item.WriteFailedException;
-import org.springframework.batch.item.file.FlatFileItemReader;
-import org.springframework.batch.item.file.FlatFileParseException;
-import org.springframework.batch.item.file.mapping.DefaultLineMapper;
-import org.springframework.batch.item.file.transform.DelimitedLineTokenizer;
-import org.springframework.batch.test.JobLauncherTestUtils;
+import org.springframework.batch.infrastructure.item.WriteFailedException;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
+import org.springframework.batch.infrastructure.item.file.FlatFileParseException;
+import org.springframework.batch.infrastructure.item.file.mapping.DefaultLineMapper;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineTokenizer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -73,9 +70,6 @@ public class LogManagementJob {
     @Bean
     @StepScope
     public FlatFileItemReader<Trade> fileItemReader() {
-        FlatFileItemReader<Trade> reader = new FlatFileItemReader<>();
-        reader.setResource(new ClassPathResource("META-INF/spring/input1.txt"));
-
         DelimitedLineTokenizer tokenizer = new DelimitedLineTokenizer();
         tokenizer.setNames("ISIN", "Quantity", "Price", "Customer");
 
@@ -83,8 +77,7 @@ public class LogManagementJob {
         lineMapper.setLineTokenizer(tokenizer);
         lineMapper.setFieldSetMapper(new TradeFieldSetMapper());
 
-        reader.setLineMapper(lineMapper);
-        return reader;
+        return new FlatFileItemReader<>(new ClassPathResource("META-INF/spring/input1.txt"), lineMapper);
     }
 
     @Bean
@@ -120,14 +113,14 @@ public class LogManagementJob {
     @Bean
     public Step step1() {
         return new StepBuilder("step1", jobRepository)
-                .<Trade, Trade>chunk(3, transactionManager)
+                .<Trade, Trade>chunk(3)
+                .transactionManager(transactionManager)
                 .reader(fileItemReader())
                 .processor(tradeProcessor())
                 .writer(tradeWriter())
                 .faultTolerant()
                 .skipLimit(10)
-                .skip(FlatFileParseException.class)
-                .skip(WriteFailedException.class)
+                .skip(FlatFileParseException.class, WriteFailedException.class)
                 .listener(promotionListener())
                 .build();
     }
@@ -138,23 +131,6 @@ public class LogManagementJob {
                 .start(step1())
                 .next(errorStep())
                 .build();
-    }
-
-    @Bean
-    public JobLauncher jobLauncher() throws Exception {
-        TaskExecutorJobLauncher jobLauncher = new TaskExecutorJobLauncher();
-        jobLauncher.setJobRepository(jobRepository);
-        jobLauncher.afterPropertiesSet();
-        return jobLauncher;
-    }
-
-    @Bean
-    public JobLauncherTestUtils jobLauncherTestUtils() throws Exception {
-        JobLauncherTestUtils testUtils = new JobLauncherTestUtils();
-        testUtils.setJobLauncher(jobLauncher());
-        testUtils.setJob(logManagementJobBean());
-        testUtils.setJobRepository(jobRepository);
-        return testUtils;
     }
 
 }

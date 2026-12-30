@@ -1,9 +1,9 @@
 package org.egovframe.rte.bat.sample.example.support;
 
 import org.springframework.batch.core.ExitStatus;
-import org.springframework.batch.core.StepExecution;
-import org.springframework.batch.core.StepExecutionListener;
-import org.springframework.batch.item.ItemWriter;
+import org.springframework.batch.core.step.StepExecution;
+import org.springframework.batch.core.listener.StepExecutionListener;
+import org.springframework.batch.infrastructure.item.ItemWriter;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.support.JdbcDaoSupport;
 import org.springframework.jdbc.support.incrementer.DataFieldMaxValueIncrementer;
@@ -69,7 +69,7 @@ public abstract class EgovStagingItemWriter<T> extends JdbcDaoSupport implements
             public void setValues(PreparedStatement ps, int i) throws SQLException {
 
                 long id = incrementer.nextLongValue();
-                long jobId = stepExecution.getJobExecution().getJobId();
+                long jobId = stepExecution.getJobExecution().getJobInstance().getId();
 
                 Assert.state(itemIterator.nextIndex() == i, "Item ordering must be preserved in batch sql update");
 

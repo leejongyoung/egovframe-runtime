@@ -3,10 +3,10 @@ package org.egovframe.rte.bat.sample.example.support;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.batch.core.ExitStatus;
-import org.springframework.batch.core.StepExecution;
-import org.springframework.batch.core.StepExecutionListener;
-import org.springframework.batch.item.ItemReader;
-import org.springframework.batch.item.ReaderNotOpenException;
+import org.springframework.batch.core.step.StepExecution;
+import org.springframework.batch.core.listener.StepExecutionListener;
+import org.springframework.batch.infrastructure.item.ItemReader;
+import org.springframework.batch.infrastructure.item.ReaderNotOpenException;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.dao.DataAccessException;
@@ -81,7 +81,7 @@ public class EgovStagingItemReader<T> implements ItemReader<EgovProcessIndicator
     private List<Long> retrieveKeys() {
         synchronized (lock) {
             return jdbcTemplate.query("SELECT ID FROM BATCH_STAGING WHERE JOB_ID=? AND PROCESSED=? ORDER BY ID",
-                    new Object[]{stepExecution.getJobExecution().getJobId(), EgovStagingItemWriter.NEW},
+                    new Object[]{stepExecution.getJobExecution().getJobInstance().getId(), EgovStagingItemWriter.NEW},
                     new RowMapper() {
                         @Override
                         public Object mapRow(ResultSet rs, int rowNum) throws SQLException {

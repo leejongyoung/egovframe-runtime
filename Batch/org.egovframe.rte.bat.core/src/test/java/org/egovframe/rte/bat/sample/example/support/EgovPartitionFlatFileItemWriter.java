@@ -2,16 +2,20 @@ package org.egovframe.rte.bat.sample.example.support;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.batch.item.*;
-import org.springframework.batch.item.file.FlatFileFooterCallback;
-import org.springframework.batch.item.file.FlatFileHeaderCallback;
-import org.springframework.batch.item.file.ResourceAwareItemWriterItemStream;
-import org.springframework.batch.item.file.transform.LineAggregator;
-import org.springframework.batch.item.util.ExecutionContextUserSupport;
-import org.springframework.batch.item.util.FileUtils;
-import org.springframework.batch.support.transaction.TransactionAwareBufferedWriter;
+import org.springframework.batch.infrastructure.item.Chunk;
+import org.springframework.batch.infrastructure.item.ExecutionContext;
+import org.springframework.batch.infrastructure.item.ItemStream;
+import org.springframework.batch.infrastructure.item.ItemStreamException;
+import org.springframework.batch.infrastructure.item.WriteFailedException;
+import org.springframework.batch.infrastructure.item.WriterNotOpenException;
+import org.springframework.batch.infrastructure.item.file.FlatFileFooterCallback;
+import org.springframework.batch.infrastructure.item.file.FlatFileHeaderCallback;
+import org.springframework.batch.infrastructure.item.file.ResourceAwareItemWriterItemStream;
+import org.springframework.batch.infrastructure.item.file.transform.LineAggregator;
+import org.springframework.batch.infrastructure.item.util.ExecutionContextUserSupport;
+import org.springframework.batch.infrastructure.item.util.FileUtils;
+import org.springframework.batch.infrastructure.support.transaction.TransactionAwareBufferedWriter;
 import org.springframework.beans.factory.InitializingBean;
-import org.springframework.core.io.Resource;
 import org.springframework.core.io.WritableResource;
 import org.springframework.util.Assert;
 import org.springframework.util.ClassUtils;
@@ -20,7 +24,6 @@ import java.io.*;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.charset.UnsupportedCharsetException;
-import java.util.List;
 
 /**
  * Partition 작업 실행시 여러 쓰레드에서 공유하여 하나의 target파일에 Write함. writer 설정시 scope=step 을
@@ -50,7 +53,7 @@ public class EgovPartitionFlatFileItemWriter<T> extends ExecutionContextUserSupp
 
     private static final String RESTART_DATA_NAME = "current.count";
     private final boolean forceSync = false;
-    private Resource resource;
+    private WritableResource resource;
     private OutputState state = null;
     private LineAggregator<T> lineAggregator;
     private boolean saveState = true;
@@ -115,7 +118,8 @@ public class EgovPartitionFlatFileItemWriter<T> extends ExecutionContextUserSupp
     /**
      * resource 셋팅
      */
-    public void setResource(Resource resource) {
+    @Override
+    public void setResource(WritableResource resource) {
         this.resource = resource;
     }
 
@@ -185,7 +189,8 @@ public class EgovPartitionFlatFileItemWriter<T> extends ExecutionContextUserSupp
      *
      * @param items output Stream 에 쓰여실 itmes 리스트
      */
-    public synchronized void write(List<? extends T> items) throws Exception {
+    @Override
+    public synchronized void write(Chunk<? extends T> items) throws Exception {
         if (!getOutputState().isInitialized()) {
             throw new WriterNotOpenException("Writer must be open before it can be written to");
         }
@@ -199,7 +204,7 @@ public class EgovPartitionFlatFileItemWriter<T> extends ExecutionContextUserSupp
         int lineCount = 0;
 
         for (T item : items) {
-            lines.append(lineAggregator.aggregate(item) + lineSeparator);
+            lines.append(lineAggregator.aggregate(item)).append(lineSeparator);
             lineCount++;
         }
 
@@ -348,16 +353,6 @@ public class EgovPartitionFlatFileItemWriter<T> extends ExecutionContextUserSupp
         }
 
         return state;
-    }
-
-    @Override
-    public void setResource(WritableResource resource) {
-
-    }
-
-    @Override
-    public void write(Chunk<? extends T> chunk) throws Exception {
-
     }
 
     /**

@@ -3,7 +3,7 @@ package org.egovframe.rte.bat.sample.example.listener;
 import org.egovframe.rte.bat.core.listener.EgovJobPreProcessor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.batch.core.JobExecution;
+import org.springframework.batch.core.job.JobExecution;
 
 /**
  * 잡 단계 이전에 호출되는 리스너 클래스

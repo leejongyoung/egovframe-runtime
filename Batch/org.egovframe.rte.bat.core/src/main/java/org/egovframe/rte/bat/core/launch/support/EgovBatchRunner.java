@@ -15,12 +15,15 @@
  */
 package org.egovframe.rte.bat.core.launch.support;
 
-import org.springframework.batch.core.*;
-import org.springframework.batch.core.explore.JobExplorer;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.JobInstance;
+import org.springframework.batch.core.job.parameters.InvalidJobParametersException;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.job.parameters.JobParametersBuilder;
+import org.springframework.batch.core.step.StepExecution;
+import org.springframework.batch.core.repository.explore.JobExplorer;
 import org.springframework.batch.core.launch.*;
-import org.springframework.batch.core.repository.JobInstanceAlreadyCompleteException;
 import org.springframework.batch.core.repository.JobRepository;
-import org.springframework.batch.core.repository.JobRestartException;
 import org.springframework.util.Assert;
 import org.springframework.util.ObjectUtils;
 
@@ -112,7 +115,7 @@ public class EgovBatchRunner {
      * @param jobParameters: String 형태의 Job 파라미터들
      * @return Long: JobExecution의 ID
      */
-    public Long start(String jobName, Properties jobParameters) throws NoSuchJobException, JobParametersInvalidException, JobInstanceAlreadyExistsException {
+    public Long start(String jobName, Properties jobParameters) throws NoSuchJobException, InvalidJobParametersException, JobInstanceAlreadyExistsException {
         return jobOperator.start(jobName, jobParameters);
     }
 
@@ -123,7 +126,7 @@ public class EgovBatchRunner {
      * @return Long: JobExecution의 ID
      */
     public Long restart(Long jobExecutionId)
-            throws JobInstanceAlreadyCompleteException, NoSuchJobExecutionException, NoSuchJobException, JobRestartException, JobParametersInvalidException {
+            throws JobInstanceAlreadyCompleteException, NoSuchJobExecutionException, NoSuchJobException, JobRestartException, InvalidJobParametersException {
         return jobOperator.restart(jobExecutionId);
     }
 
@@ -172,10 +175,10 @@ public class EgovBatchRunner {
      */
     public Properties convertJobParametersToString(JobParameters jobParameters) {
         Properties properties = new Properties();
-        jobParameters.getParameters().forEach((key, param) -> {
-            Object value = param.getValue();
+        jobParameters.forEach(param -> {
+            Object value = param.value();
             if (!ObjectUtils.isEmpty(value)) {
-                properties.setProperty(key, value.toString());
+                properties.setProperty(param.name(), value.toString());
             }
         });
         return properties;

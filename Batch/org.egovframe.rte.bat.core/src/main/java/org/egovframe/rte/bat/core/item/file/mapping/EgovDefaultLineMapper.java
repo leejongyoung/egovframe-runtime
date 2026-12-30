@@ -16,7 +16,7 @@
 package org.egovframe.rte.bat.core.item.file.mapping;
 
 import org.egovframe.rte.bat.core.item.file.transform.EgovLineTokenizer;
-import org.springframework.batch.item.file.LineMapper;
+import org.springframework.batch.infrastructure.item.file.LineMapper;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.util.Assert;
 

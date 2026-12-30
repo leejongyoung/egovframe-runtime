@@ -4,16 +4,14 @@ import org.egovframe.rte.bat.config.BatchTestConfig;
 import org.egovframe.rte.bat.sample.domain.trade.GeneratingTradeItemReader;
 import org.egovframe.rte.bat.sample.domain.trade.Trade;
 import org.egovframe.rte.bat.sample.example.support.EgovDummyItemWriter;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.Step;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.step.Step;
 import org.springframework.batch.core.job.builder.JobBuilder;
-import org.springframework.batch.core.launch.JobLauncher;
-import org.springframework.batch.core.launch.support.RunIdIncrementer;
-import org.springframework.batch.core.launch.support.TaskExecutorJobLauncher;
+import org.springframework.batch.core.job.parameters.RunIdIncrementer;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
-import org.springframework.batch.item.Chunk;
-import org.springframework.batch.item.ItemReader;
+import org.springframework.batch.infrastructure.item.Chunk;
+import org.springframework.batch.infrastructure.item.ItemReader;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -38,11 +36,8 @@ public class BatchRunnerTestJob {
      * 병렬/비동기 실행을 위한 실행기 구성
      */
     @Bean
-    public JobLauncher jobLauncher() {
-        TaskExecutorJobLauncher jobLauncher = new TaskExecutorJobLauncher();
-        jobLauncher.setJobRepository(jobRepository);
-        jobLauncher.setTaskExecutor(new SimpleAsyncTaskExecutor());
-        return jobLauncher;
+    public SimpleAsyncTaskExecutor jobLauncherTaskExecutor() {
+        return new SimpleAsyncTaskExecutor();
     }
 
     /**
@@ -74,7 +69,8 @@ public class BatchRunnerTestJob {
     @Bean
     public Step infiniteStep() {
         return new StepBuilder("infiniteStep", jobRepository)
-                .<Trade, Trade>chunk(1000, transactionManager)
+                .<Trade, Trade>chunk(1000)
+                .transactionManager(transactionManager)
                 .reader(reader())
                 .writer(writer())
                 .build();

@@ -3,13 +3,13 @@ package org.egovframe.rte.bat.core.item.file;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.batch.core.BatchStatus;
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.StepExecution;
-import org.springframework.batch.item.Chunk;
-import org.springframework.batch.item.ExecutionContext;
-import org.springframework.batch.item.ItemStreamException;
-import org.springframework.batch.item.WriteFailedException;
-import org.springframework.batch.item.file.transform.PassThroughLineAggregator;
+import org.springframework.batch.test.MetaDataInstanceFactory;
+import org.springframework.batch.core.step.StepExecution;
+import org.springframework.batch.infrastructure.item.Chunk;
+import org.springframework.batch.infrastructure.item.ExecutionContext;
+import org.springframework.batch.infrastructure.item.ItemStreamException;
+import org.springframework.batch.infrastructure.item.WriteFailedException;
+import org.springframework.batch.infrastructure.item.file.transform.PassThroughLineAggregator;
 import org.springframework.core.io.FileSystemResource;
 
 import java.io.File;
@@ -32,9 +32,8 @@ public class EgovSafeFlatFileItemWriterTest {
     Path tempDir;
 
     private EgovSafeFlatFileItemWriter<String> writer(File destination, long maxBytes) throws Exception {
-        EgovSafeFlatFileItemWriter<String> writer = new EgovSafeFlatFileItemWriter<>();
+        EgovSafeFlatFileItemWriter<String> writer = new EgovSafeFlatFileItemWriter<>(new PassThroughLineAggregator<>());
         writer.setResource(new FileSystemResource(destination));
-        writer.setLineAggregator(new PassThroughLineAggregator<>());
         writer.setLineSeparator("\n");
         if (maxBytes > 0) {
             writer.setMaxFileSizeBytes(maxBytes);
@@ -44,7 +43,7 @@ public class EgovSafeFlatFileItemWriterTest {
     }
 
     private StepExecution stepExecution(BatchStatus status) {
-        StepExecution stepExecution = new StepExecution("safeWriteStep", new JobExecution(1L));
+        StepExecution stepExecution = MetaDataInstanceFactory.createStepExecution("safeWriteStep", 1L);
         stepExecution.setStatus(status);
         return stepExecution;
     }
@@ -113,8 +112,7 @@ public class EgovSafeFlatFileItemWriterTest {
 
     @Test
     public void testOpenWithoutResourceIsRejectedAndStaleTemporaryFileIsReplaced() throws Exception {
-        EgovSafeFlatFileItemWriter<String> noResource = new EgovSafeFlatFileItemWriter<>();
-        noResource.setLineAggregator(new PassThroughLineAggregator<>());
+        EgovSafeFlatFileItemWriter<String> noResource = new EgovSafeFlatFileItemWriter<>(new PassThroughLineAggregator<>());
         assertThrows(ItemStreamException.class, () -> noResource.open(new ExecutionContext()));
 
         File destination = tempDir.resolve("stale.dat").toFile();

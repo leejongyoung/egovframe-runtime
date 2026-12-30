@@ -2,8 +2,8 @@
 
 **Spring Data JPA**와 **Hibernate**를 사용하는 영속성 확장 모듈입니다. `psl.dataaccess` 위에서 Egov 스타일 **JPA 리포지토리** 베이스를 제공합니다.
 
-- **Artifact**: `org.egovframe.rte:egovframe-rte-psl-data-jpa:5.1.0`
-- **Runtime**: Java 17 / Spring Data JPA 3.x / Hibernate 6.x
+- **Artifact**: `org.egovframe.rte:egovframe-rte-psl-data-jpa:5.1.0-spring7-SNAPSHOT`
+- **Runtime**: Java 17 / Spring Data JPA 4.x / Hibernate ORM 7.x
 - **의존**: `egovframe-rte-psl-dataaccess`
 
 ---
@@ -47,19 +47,9 @@ org/egovframe/rte/psl/data/jpa/
 
 ---
 
-## 빌드
+## 빌드와 테스트
 
-```bash
-# 이 모듈 디렉터리에서 실행
-mvn clean package
-```
-
-## 테스트
-
-```bash
-# 단위/통합 테스트 실행
-mvn test
-```
+[Spring 7 모듈 빌드와 테스트](../../Batch/org.egovframe.rte.bat.core/README.md#빌드와-테스트)에서 HSQLDB 회귀와 PostgreSQL 연동을 함께 실행합니다.
 
 ## 최소 설정 예시
 
@@ -67,7 +57,7 @@ mvn test
 <dependency>
   <groupId>org.egovframe.rte</groupId>
   <artifactId>egovframe-rte-psl-data-jpa</artifactId>
-  <version>5.1.0</version>
+  <version>5.1.0-spring7-SNAPSHOT</version>
 </dependency>
 ```
 

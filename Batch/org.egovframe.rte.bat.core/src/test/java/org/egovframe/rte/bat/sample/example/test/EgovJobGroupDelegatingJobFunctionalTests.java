@@ -10,6 +10,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -48,7 +50,8 @@ public class EgovJobGroupDelegatingJobFunctionalTests {
         jobLauncherTestUtils.launchJob();
         assertTrue(personService.getReturnedCount() > 0);
         assertEquals(personService.getReturnedCount(), personService.getReceivedCount());
-        assertEquals("[testJobGroup.delegateJob]", jobRegistry.getJobNames().toString());
+        assertEquals(List.of("testJobGroup.delegateJob"), List.copyOf(jobRegistry.getJobNames()));
+        assertEquals(jobLauncherTestUtils.getJob(), jobRegistry.getJob("testJobGroup.delegateJob"));
     }
 
 }

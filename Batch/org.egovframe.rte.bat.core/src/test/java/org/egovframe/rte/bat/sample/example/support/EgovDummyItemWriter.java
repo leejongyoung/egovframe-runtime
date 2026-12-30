@@ -1,6 +1,6 @@
 package org.egovframe.rte.bat.sample.example.support;
 
-import org.springframework.batch.item.ItemWriter;
+import org.springframework.batch.infrastructure.item.ItemWriter;
 
 import java.util.List;
 

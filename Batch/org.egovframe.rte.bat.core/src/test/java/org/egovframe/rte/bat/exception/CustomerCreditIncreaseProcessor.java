@@ -1,7 +1,7 @@
 package org.egovframe.rte.bat.exception;
 
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCredit;
-import org.springframework.batch.item.ItemProcessor;
+import org.springframework.batch.infrastructure.item.ItemProcessor;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import javax.sql.DataSource;

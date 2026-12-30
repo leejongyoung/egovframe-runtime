@@ -3,11 +3,16 @@ package org.egovframe.rte.bat.sample.test;
 import org.egovframe.rte.bat.config.jobs.DelimitedIoJob;
 import org.egovframe.rte.bat.sample.domain.trade.CustomerCredit;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.batch.core.JobParameters;
-import org.springframework.batch.core.JobParametersBuilder;
-import org.springframework.batch.item.ItemReader;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.job.parameters.JobParametersBuilder;
+import org.springframework.batch.infrastructure.item.ItemReader;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
+
+import java.nio.file.Path;
 
 /**
  * Delimited 방식으로 데이터처리를 수행하는 테스트
@@ -21,17 +26,16 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 @ContextConfiguration(classes = DelimitedIoJob.class)
 public class EgovDelimitedFunctionalTests extends EgovAbstractIoSampleTests {
 
+    @TempDir
+    static Path outputDir;
+
     /**
      * 배치결과를 다시 읽을 때  reader 설정하는 메소드
      */
     @Override
     protected void pointReaderToOutput(ItemReader<CustomerCredit> reader) {
-        // 출력 파일을 읽을 때는 FileSystemResource를 사용해야 하므로 reader의 resource를 직접 변경
-        if (reader instanceof org.springframework.batch.item.file.FlatFileItemReader) {
-            org.springframework.batch.item.file.FlatFileItemReader<CustomerCredit> fileReader =
-                    (org.springframework.batch.item.file.FlatFileItemReader<CustomerCredit>) reader;
-            fileReader.setResource(new org.springframework.core.io.FileSystemResource("./target/test-outputs/delimitedOutput.csv"));
-        }
+        FlatFileItemReader<?> fileReader = (FlatFileItemReader<?>) reader;
+        fileReader.setResource(new FileSystemResource(outputDir.resolve("delimitedOutput.csv")));
     }
 
     /**
@@ -41,7 +45,7 @@ public class EgovDelimitedFunctionalTests extends EgovAbstractIoSampleTests {
     protected JobParameters getUniqueJobParameters() {
         return new JobParametersBuilder(super.getUniqueJobParameters())
                 .addString("inputFile", "META-INF/spring/delimited.csv")
-                .addString("outputFile", "./target/test-outputs/delimitedOutput.csv").toJobParameters();
+                .addString("outputFile", outputDir.resolve("delimitedOutput.csv").toString()).toJobParameters();
     }
 
 }

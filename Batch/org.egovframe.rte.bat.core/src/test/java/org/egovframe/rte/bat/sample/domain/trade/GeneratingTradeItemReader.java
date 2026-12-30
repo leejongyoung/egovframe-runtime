@@ -1,6 +1,6 @@
 package org.egovframe.rte.bat.sample.domain.trade;
 
-import org.springframework.batch.item.ItemReader;
+import org.springframework.batch.infrastructure.item.ItemReader;
 
 import java.math.BigDecimal;
 
