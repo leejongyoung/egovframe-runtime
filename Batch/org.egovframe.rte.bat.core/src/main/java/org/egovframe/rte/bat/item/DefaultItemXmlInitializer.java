@@ -31,48 +31,44 @@ import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.BeanDefinitionHolder;
 import org.springframework.beans.factory.config.RuntimeBeanReference;
 import org.springframework.beans.factory.config.TypedStringValue;
-import org.springframework.beans.factory.parsing.BeanComponentDefinition;
-import org.springframework.beans.factory.parsing.ComponentDefinition;
-import org.springframework.beans.factory.parsing.EmptyReaderEventListener;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
-import org.springframework.beans.factory.xml.XmlBeanDefinitionReader;
 import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.ImportBeanDefinitionRegistrar;
 import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.type.AnnotationMetadata;
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
 
+import java.util.function.Function;
+
 /** 기존 기본 입출력 XML은 그대로 두고, 스텝 빈 생성 전에 체크포인트 처리만 연결합니다. */
-public final class DefaultItemXmlInitializer implements ApplicationContextInitializer<ConfigurableApplicationContext> {
+public final class DefaultItemXmlInitializer
+        implements ApplicationContextInitializer<ConfigurableApplicationContext>, ImportBeanDefinitionRegistrar {
+
     @Override
-    public void initialize(ConfigurableApplicationContext context) {
-        context.addBeanFactoryPostProcessor(factory -> {
-            for (String id : factory.getBeanDefinitionNames()) {
-                if (id.endsWith(".reader") || id.endsWith(".writer")) {
-                    adapt(id, factory.getBeanDefinition(id));
-                }
-            }
-        });
+    public void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        adaptDefinitions(registry.getBeanDefinitionNames(), registry::getBeanDefinition);
     }
 
-    /** Boot의 조건 평가보다 먼저 Batch 5 클래스 이름을 해석해야 하는 @ImportResource용 리더입니다. */
-    public static final class Reader extends XmlBeanDefinitionReader {
-        public Reader(BeanDefinitionRegistry registry) {
-            super(registry);
-            setEventListener(new EmptyReaderEventListener() {
-                @Override
-                public void componentRegistered(ComponentDefinition component) {
-                    if (component instanceof BeanComponentDefinition bean) {
-                        adapt(bean.getBeanName(), bean.getBeanDefinition());
-                    }
-                }
-            });
+    @Override
+    public void initialize(ConfigurableApplicationContext context) {
+        // 일반 Spring 실행기와 자동 설정 이후 등록된 XML도 스텝 프록시 생성 전에 처리합니다.
+        context.addBeanFactoryPostProcessor(factory ->
+                adaptDefinitions(factory.getBeanDefinitionNames(), factory::getBeanDefinition));
+    }
+
+    private static void adaptDefinitions(String[] names, Function<String, BeanDefinition> lookup) {
+        for (String id : names) {
+            if (id.endsWith(".reader") || id.endsWith(".writer")) {
+                adapt(id, lookup.apply(id));
+            }
         }
     }
 
     private static void adapt(String id, BeanDefinition bean) {
         String name = ScopedProxyUtils.isScopedTarget(id) ? ScopedProxyUtils.getOriginalBeanName(id) : id;
         boolean writer = name.endsWith(".writer");
-        if ((!writer && !name.endsWith(".reader")) || !"step".equals(bean.getScope())
+        if (!"step".equals(bean.getScope())
                 || bean.getFactoryMethodName() != null || bean.getParentName() != null
                 || bean.getPropertyValues().contains("name") || bean.getPropertyValues().contains("saveState")) {
             return;

@@ -1,11 +1,17 @@
 package org.egovframe.transition;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.List;
+
 import javax.sql.DataSource;
 
 import org.egovframe.rte.bat.core.operation.EgovBatchSummaryListener;
 import org.egovframe.rte.bat.core.operation.EgovJobExecutionPolicyLauncher;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecution;
@@ -19,7 +25,9 @@ import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.scope.context.StepSynchronizationManager;
 import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.core.step.builder.StepBuilder;
+import org.springframework.batch.infrastructure.item.Chunk;
 import org.springframework.batch.infrastructure.item.ItemStreamReader;
+import org.springframework.batch.infrastructure.item.ItemStreamWriter;
 import org.springframework.batch.infrastructure.repeat.RepeatStatus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootVersion;
@@ -57,7 +65,54 @@ class Batch6Test {
 
     public static class Entry {
         private int item;
+        private String label;
+
+        public int getItem() { return item; }
         public void setItem(int item) { this.item = item; }
+        public String getLabel() { return label; }
+        public void setLabel(String label) { this.label = label; }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void bootResumesBatch5FilesWithoutCustomReader(@Autowired ApplicationContext application, @TempDir Path dir)
+            throws Exception {
+        Path input = Files.write(dir.resolve("input.txt"), List.of("1|서울", "2|부산"));
+        Path output = Files.write(dir.resolve("output.txt"), List.of("1|서울"));
+        var params = new JobParametersBuilder().addString("input", input.toString())
+                .addString("output", output.toString()).toJobParameters();
+        var step = new StepExecution(1L, "copy", new JobExecution(1L, new JobInstance(1L, "copy"), params));
+        var checkpoint = step.getExecutionContext();
+        checkpoint.putInt("FlatFileItemReader.read.count", 1);
+        checkpoint.putLong("FlatFileItemWriter.current.count", Files.size(output));
+        checkpoint.putLong("FlatFileItemWriter.written", 1);
+        Files.writeString(output, "미커밋", StandardOpenOption.APPEND);
+        StepSynchronizationManager.register(step);
+        try {
+            ItemStreamReader<Entry> reader = application.getBean("copy.reader", ItemStreamReader.class);
+            ItemStreamWriter<Entry> writer = application.getBean("copy.writer", ItemStreamWriter.class);
+            try {
+                reader.open(checkpoint);
+                writer.open(checkpoint);
+                Entry next = reader.read();
+                assertThat(next.getItem()).isEqualTo(2);
+                writer.write(new Chunk<>(next));
+                reader.update(checkpoint);
+                writer.update(checkpoint);
+            } finally {
+                try {
+                    writer.close();
+                } finally {
+                    reader.close();
+                }
+            }
+        } finally {
+            StepSynchronizationManager.release();
+        }
+        assertThat(Files.readAllLines(output)).containsExactly("1|서울", "2|부산");
+        assertThat(checkpoint.getInt("FlatFileItemReader.read.count")).isEqualTo(2);
+        assertThat(checkpoint.getLong("FlatFileItemWriter.current.count")).isEqualTo(Files.size(output));
+        assertThat(checkpoint.getLong("FlatFileItemWriter.written")).isEqualTo(2);
     }
 
     @Test

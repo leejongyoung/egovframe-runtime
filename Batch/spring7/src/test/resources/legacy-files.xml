@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans https://www.springframework.org/schema/beans/spring-beans.xsd">
+    <bean id="copy.reader" class="org.springframework.batch.item.file.FlatFileItemReader" scope="step">
+        <property name="resource" value="file:#{jobParameters['input']}"/>
+        <property name="lineMapper">
+            <bean class="org.egovframe.rte.bat.core.item.file.mapping.EgovDefaultLineMapper">
+                <property name="lineTokenizer">
+                    <bean class="org.egovframe.rte.bat.core.item.file.transform.EgovDelimitedLineTokenizer">
+                        <property name="delimiter" value="|"/>
+                    </bean>
+                </property>
+                <property name="objectMapper">
+                    <bean class="org.egovframe.rte.bat.core.item.file.mapping.EgovObjectMapper">
+                        <property name="type" value="org.egovframe.transition.Batch6Test$Entry"/>
+                        <property name="names" value="item,label"/>
+                    </bean>
+                </property>
+            </bean>
+        </property>
+    </bean>
+    <bean id="copy.writer" class="org.springframework.batch.item.file.FlatFileItemWriter" scope="step">
+        <property name="resource" value="file:#{jobParameters['output']}"/>
+        <property name="lineAggregator">
+            <bean class="org.springframework.batch.item.file.transform.DelimitedLineAggregator">
+                <property name="delimiter" value="|"/>
+                <property name="fieldExtractor">
+                    <bean class="org.egovframe.rte.bat.core.item.file.transform.EgovFieldExtractor">
+                        <property name="names" value="item,label"/>
+                    </bean>
+                </property>
+            </bean>
+        </property>
+    </bean>
+</beans>

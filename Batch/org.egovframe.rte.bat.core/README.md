@@ -134,8 +134,8 @@ bash Batch/spring7/verify.sh 4.2.1
 
 `DefaultItemReader`·`DefaultItemWriter`와 기존에 생성한 XML은 같은 스텝의 읽기 위치와 파일 기록 위치를 공유합니다. 구분자 파일·고정 길이 파일·JDBC에서 중단된 작업을 XML 재생성 없이 두 방식 사이에서 전환할 수 있습니다.
 
-- 수정판 JAR을 적용하세요. `EgovCommandLineRunner`, 두 스케줄러와 Spring Boot의 기존 Batch 6 XML은 파일 변경 없이 적용됩니다. 외부에서 Spring 컨텍스트를 직접 만들면 `refresh()` 전에 `new org.egovframe.rte.bat.item.DefaultItemXmlInitializer().initialize(context);`를 한 번 호출하세요.
-- Spring Boot에서 제거된 Batch 5 클래스명이 남은 XML을 가져올 때는 자동 설정의 타입 조회보다 먼저 읽도록 Java 설정에 `@ImportResource(value = "classpath:job.xml", reader = DefaultItemXmlInitializer.Reader.class)`를 사용하세요. XML 파일은 바꾸지 않습니다.
+- Spring Boot 자동 설정을 사용하는 앱은 수정판 JAR만 적용하고 기존 `@ImportResource("classpath:job.xml")`을 유지하세요. Batch 5 클래스명이 남아 있어도 XML 변경이나 별도 리더 지정이 필요 없습니다. 이전 시험판에서 `reader`를 지정했다면 해당 인자와 리더 import를 제거하세요.
+- `EgovCommandLineRunner`와 두 스케줄러도 자동 적용됩니다. Boot 없이 직접 만든 Spring 컨텍스트에서만 `refresh()` 전에 `new org.egovframe.rte.bat.item.DefaultItemXmlInitializer().initialize(context);`를 호출하세요.
 - 지원 범위는 `<스텝>.reader`·`<스텝>.writer` 스텝 빈으로 출력된 기본 입출력 XML입니다. Batch 5 속성 방식과 Batch 6 생성자 방식, EasyBatch의 파일 자원 및 JDBC 인자를 인식합니다. 명시적으로 스트림 이름을 지정한 사용자 정의 빈은 그대로 둡니다. 파싱할 수 없는 XML이나 누락된 입력은 원본을 복구한 뒤 사용하세요.
 - 같은 JobInstance를 재시작하고 스텝 이름·입력 순서·파일 경로·인코딩·형식·SQL 및 인자를 유지하세요. JDBC는 고정된 입력과 고유한 정렬 순서가 필요합니다.
 - 기존 직접 위임체, XML 빈, 스텝 프록시의 체크포인트가 한 종류만 있으면 그 위치를 이어 씁니다. 여러 위치가 남았거나 파일 위치와 기록 건수 중 하나만 남았다면 중단합니다. 이때 키를 임의로 지우지 말고 메타데이터와 출력의 마지막 정상 커밋을 대조해 함께 복원하세요.

@@ -4,7 +4,6 @@ import java.util.Map;
 
 import org.egovframe.rte.bat.core.operation.EgovBatch5JobKeyGenerator;
 import org.egovframe.rte.bat.core.operation.EgovJobExecutionPolicyLauncher;
-import org.egovframe.rte.bat.item.DefaultItemXmlInitializer;
 import org.egovframe.rte.itl.integration.message.simple.SimpleMessage;
 import org.egovframe.rte.psl.data.jpa.audit.EgovMdcAuditorAware;
 import org.springframework.batch.core.configuration.annotation.EnableBatchProcessing;
@@ -27,10 +26,10 @@ import org.springframework.integration.dsl.IntegrationFlow;
 @EnableJpaAuditing
 @EnableBatchProcessing
 @EnableJdbcJobRepository
-@ImportResource("classpath:legacy-batch6-cursor.xml")
+@ImportResource({"classpath:legacy-batch6-cursor.xml", "classpath:legacy-files.xml"})
 class Candidate {
     @Configuration(proxyBeanMethods = false)
-    @ImportResource(value = "classpath:legacy-cursor.xml", reader = DefaultItemXmlInitializer.Reader.class)
+    @ImportResource("classpath:legacy-cursor.xml")
     static class LegacyBatch5 {
     }
 
