@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.JobInterruptedException;
 import org.springframework.batch.core.JobParametersBuilder;
+import org.springframework.batch.core.StepExecutionListener;
 import org.springframework.batch.core.job.builder.JobBuilder;
 import org.springframework.batch.core.launch.support.TaskExecutorJobLauncher;
 import org.springframework.batch.core.repository.JobRepository;
@@ -61,12 +62,12 @@ class Batch5Test {
         try (var beans = new GenericApplicationContext()) {
             beans.getBeanFactory().registerSingleton("dataSource", db);
             beans.getBeanFactory().registerScope("step", new StepScope());
-            new XmlBeanDefinitionReader(beans).loadBeanDefinitions("classpath:custom-batch5.xml");
+            new XmlBeanDefinitionReader(beans).loadBeanDefinitions("classpath:custom-batch5.xml", "classpath:customer-reader.xml");
             beans.refresh();
-            ItemStreamReader<String> reader = beans.getBean("cities", ItemStreamReader.class);
+            ItemStreamReader<String> reader = beans.getBean("cityReader", ItemStreamReader.class);
             ItemStreamWriter<String> writer = beans.getBean("receipts", ItemStreamWriter.class);
             var step = new StepBuilder("export", repository).<String, String>chunk(2, tx)
-                    .reader(reader).processor(city -> {
+                    .reader(reader).listener((StepExecutionListener) reader).processor(city -> {
                         if ("인천".equals(city)) {
                             throw new IllegalStateException("중단");
                         }
@@ -78,6 +79,7 @@ class Batch5Test {
             assertEquals(List.of("1:서울", "2:부산"), Files.readAllLines(output));
             var state = repository.getLastStepExecution(failed.getJobInstance(), "export").getExecutionContext();
             assertEquals(2, state.getInt("sales.cursor.read.count"));
+            assertEquals(2, state.getInt("org.springframework.batch.item.export.cities"));
             assertEquals(2, state.getInt("receipts.sequence"));
             assertEquals(2L, state.getLong("sales.output.written"));
             assertEquals(Files.size(output), state.getLong("sales.output.current.count"));

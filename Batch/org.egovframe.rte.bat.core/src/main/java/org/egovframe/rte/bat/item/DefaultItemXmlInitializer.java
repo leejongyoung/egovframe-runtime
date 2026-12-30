@@ -29,9 +29,11 @@ import org.springframework.batch.infrastructure.item.file.transform.Range;
 import org.springframework.batch.infrastructure.item.file.transform.RangeArrayPropertyEditor;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.BeanDefinitionHolder;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.config.RuntimeBeanReference;
 import org.springframework.beans.factory.config.TypedStringValue;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
+import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor;
 import org.springframework.beans.factory.support.GenericBeanDefinition;
 import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -40,30 +42,40 @@ import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.type.AnnotationMetadata;
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
 
-import java.util.function.Function;
-
 /** 기존 기본 입출력 XML은 그대로 두고, 스텝 빈 생성 전에 체크포인트 처리만 연결합니다. */
 public final class DefaultItemXmlInitializer
         implements ApplicationContextInitializer<ConfigurableApplicationContext>, ImportBeanDefinitionRegistrar {
 
     @Override
     public void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
-        adaptDefinitions(registry.getBeanDefinitionNames(), registry::getBeanDefinition);
+        if (registry instanceof ConfigurableListableBeanFactory factory) {
+            adaptDefinitions(factory);
+        }
     }
 
     @Override
     public void initialize(ConfigurableApplicationContext context) {
-        // 일반 Spring 실행기와 자동 설정 이후 등록된 XML도 스텝 프록시 생성 전에 처리합니다.
-        context.addBeanFactoryPostProcessor(factory -> {
-            factory.registerCustomEditor(Range[].class, RangeArrayPropertyEditor.class);
-            adaptDefinitions(factory.getBeanDefinitionNames(), factory::getBeanDefinition);
+        // XML 실행기는 최초 타입 조회 전에, Java 구성은 @ImportResource 처리 이후에 등록됩니다.
+        context.addBeanFactoryPostProcessor(new BeanDefinitionRegistryPostProcessor() {
+            @Override
+            public void postProcessBeanDefinitionRegistry(BeanDefinitionRegistry registry) {
+                if (registry instanceof ConfigurableListableBeanFactory factory) {
+                    adaptDefinitions(factory);
+                }
+            }
+
+            @Override
+            public void postProcessBeanFactory(ConfigurableListableBeanFactory factory) {
+                factory.registerCustomEditor(Range[].class, RangeArrayPropertyEditor.class);
+                adaptDefinitions(factory);
+            }
         });
     }
 
-    private static void adaptDefinitions(String[] names, Function<String, BeanDefinition> lookup) {
-        var batch5 = new Batch5ItemDefinitions();
-        for (String id : names) {
-            BeanDefinition bean = lookup.apply(id);
+    private static void adaptDefinitions(ConfigurableListableBeanFactory factory) {
+        var batch5 = new Batch5ItemDefinitions(factory.getBeanClassLoader());
+        for (String id : factory.getBeanDefinitionNames()) {
+            BeanDefinition bean = factory.getBeanDefinition(id);
             if (id.endsWith(".reader") || id.endsWith(".writer")) {
                 adapt(id, bean);
             }

@@ -20,7 +20,10 @@
         <testResources>
             <testResource>
                 <directory>../src/test/resources</directory>
-                <includes><include>custom-batch5.xml</include></includes>
+                <includes>
+                    <include>custom-batch5.xml</include>
+                    <include>customer-reader.xml</include>
+                </includes>
             </testResource>
         </testResources>
     </build>

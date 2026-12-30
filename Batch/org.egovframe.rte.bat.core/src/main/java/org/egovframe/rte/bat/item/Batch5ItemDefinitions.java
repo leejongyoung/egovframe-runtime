@@ -17,21 +17,34 @@ package org.egovframe.rte.bat.item;
 
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.BeanDefinitionVisitor;
+import org.springframework.beans.factory.support.AbstractBeanDefinition;
 
 /** XML의 외부 참조는 그대로 두고, 내부 빈과 컬렉션 안의 Batch 5 정의까지 방문합니다. */
 final class Batch5ItemDefinitions extends BeanDefinitionVisitor {
     private static final String OLD = "org.springframework.batch.item.";
     private static final String CURRENT = "org.springframework.batch.infrastructure.item.";
 
-    Batch5ItemDefinitions() {
+    private final ClassLoader parent;
+    private Batch5ItemClassLoader loader;
+
+    Batch5ItemDefinitions(ClassLoader parent) {
         // SQL, 경로, SpEL, 사용자 클래스명 등의 문자열은 치환하지 않습니다.
         super(value -> value);
+        this.parent = parent;
     }
 
     @Override
     protected void visitBeanClassName(BeanDefinition bean) {
         String type = bean.getBeanClassName();
-        if (type == null || !type.startsWith(OLD) || bean.getFactoryMethodName() != null) {
+        if (type == null || bean.getFactoryMethodName() != null) {
+            return;
+        }
+        if (!type.startsWith(OLD)) {
+            if (bean instanceof AbstractBeanDefinition definition && !definition.hasBeanClass()
+                    && !type.startsWith("org.springframework.") && !type.startsWith("java.")
+                    && !type.contains("/") && !type.contains("{")) {
+                adaptUserClass(definition, type);
+            }
             return;
         }
         String item = type.substring(OLD.length());
@@ -59,6 +72,17 @@ final class Batch5ItemDefinitions extends BeanDefinitionVisitor {
                     bean.setBeanClassName(CURRENT + item);
                 }
             }
+        }
+    }
+
+    private void adaptUserClass(AbstractBeanDefinition bean, String type) {
+        if (loader == null) {
+            loader = new Batch5ItemClassLoader(parent);
+        }
+        Class<?> linked = loader.adapt(type);
+        if (linked != null) {
+            // 빈 팩토리의 로더를 교체하면 같은 컨텍스트의 비공개 JPA 프록시가 깨집니다.
+            bean.setBeanClass(linked);
         }
     }
 

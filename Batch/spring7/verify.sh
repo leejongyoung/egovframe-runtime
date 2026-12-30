@@ -16,6 +16,11 @@ createdb "$db"
 trap 'dropdb "$db"' EXIT
 export SPRING_DATASOURCE_URL="jdbc:postgresql://$PGHOST:$PGPORT/$db"
 mvn -B -ntp -V -f baseline/pom.xml clean test
+# Batch 5 실행에 사용한 사용자 클래스만 전달합니다. 이전 프레임워크나 테스트 본체는 제외합니다.
+jar --create --file baseline/target/customer.jar \
+    -C baseline/target/test-classes org/egovframe/transition/ReceiptWriter.class \
+    -C baseline/target/test-classes org/egovframe/customer
+chmod a-w baseline/target/customer.jar
 mvn -B -ntp -V -fae -f ../pom.xml -Dboot.version="$1" \
     -Dspring.framework.version="$framework" -Dspring.batch.version="$batch" \
     -Dspring.integration.version="$integration" -Dspring.security.version="$integration" \

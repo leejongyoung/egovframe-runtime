@@ -137,7 +137,8 @@ bash Batch/spring7/verify.sh 4.2.1
 - Spring Boot 자동 설정을 사용하는 앱은 수정판 JAR만 적용하고 기존 `@ImportResource("classpath:job.xml")`을 유지하세요. Batch 5 클래스명이 남아 있어도 XML 변경이나 별도 리더 지정이 필요 없습니다. 이전 시험판에서 `reader`를 지정했다면 해당 인자와 리더 import를 제거하세요.
 - `EgovCommandLineRunner`와 두 스케줄러도 자동 적용됩니다. Boot 없이 직접 만든 Spring 컨텍스트에서만 `refresh()` 전에 `new org.egovframe.rte.bat.item.DefaultItemXmlInitializer().initialize(context);`를 호출하세요.
 - 기본 생성기의 Batch 5·6 XML과 EasyBatch 파일·JDBC 설정 외에도 사용자 XML의 Batch 5 `FlatFileItemReader`, `FlatFileItemWriter`, `JdbcCursorItemReader`를 지원합니다. 빈 ID가 임의의 이름이어도 됩니다. 외부 매퍼 참조, 내부 빈, 복합 작성기 목록, 사용자 빈의 상태와 명시한 스트림 `name`을 유지합니다.
-- 사용자 Java 빈이 이전 `org.springframework.batch.item` API를 직접 참조하면 같은 클래스명과 상태 키로 Batch 6 API에 맞춰 다시 빌드하세요. XML이나 저장된 위치를 바꿀 필요는 없습니다. 사용자 빈의 동작이나 전용 상태 형식을 임의로 변환하지 않습니다.
+- XML에 선언된 사용자 빈은 Batch 5의 `ItemStreamReader`·`ItemStreamWriter`·`ItemProcessor`·`StepExecutionListener`처럼 위치가 바뀌었지만 호출 규약이 같은 API를 직접 참조해도 다시 빌드할 필요가 없습니다. 기존 사용자 JAR을 그대로 두고 수정판 모듈과 그 의존성을 함께 적용하세요. Batch 5 프레임워크 JAR이나 별도 Java 에이전트는 추가하지 마세요.
+- 신뢰할 수 있는 로컬 클래스와 서명·봉인되지 않은 JAR만 대상입니다. 원본 클래스·XML·상태 키는 바꾸지 않습니다. 없어진 생성자, 반환 타입 등 호환되지 않는 API는 빈 등록 단계에서 거부합니다. 리플렉션으로 만든 이전 클래스명, 사용자 전용 직렬화 형식이나 XML에 선언되지 않은 별도 라이브러리는 자동 이행 대상이 아닙니다.
 - `saveState=false`는 저장을 끈 설정입니다. 위치가 없는 이전 실행을 이어 쓰거나 다른 빈의 위치로 대체하지 않습니다. 중복·불완전한 위치나 이름 변경으로 재시작이 거부되면 원래 설정과 마지막 커밋의 파일·메타데이터를 함께 복원하세요.
 - 같은 JobInstance를 재시작하고 스텝 이름·입력 순서·파일 경로·인코딩·형식·SQL 및 인자를 유지하세요. JDBC는 고정된 입력과 고유한 정렬 순서가 필요합니다.
 - 기존 직접 위임체, XML 빈, 스텝 프록시의 체크포인트가 한 종류만 있으면 그 위치를 이어 씁니다. 여러 위치가 남았거나 파일 위치와 기록 건수 중 하나만 남았다면 중단합니다. 이때 키를 임의로 지우지 말고 메타데이터와 출력의 마지막 정상 커밋을 대조해 함께 복원하세요.

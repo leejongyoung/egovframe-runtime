@@ -21,12 +21,12 @@ import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.job.parameters.JobParametersBuilder;
 import org.springframework.batch.core.launch.JobExecutionAlreadyRunningException;
 import org.springframework.batch.core.launch.JobInstanceAlreadyCompleteException;
+import org.springframework.batch.core.listener.StepExecutionListener;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.scope.context.StepSynchronizationManager;
 import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.core.step.builder.StepBuilder;
 import org.springframework.batch.infrastructure.item.Chunk;
-import org.springframework.batch.infrastructure.item.ExecutionContext;
 import org.springframework.batch.infrastructure.item.ItemStreamReader;
 import org.springframework.batch.infrastructure.item.ItemStreamWriter;
 import org.springframework.batch.infrastructure.repeat.RepeatStatus;
@@ -156,10 +156,10 @@ class Batch6Test {
         assertThat(failed.getStatus()).isEqualTo(BatchStatus.FAILED);
         assertThat(Files.readAllLines(output)).containsExactly("1:서울", "2:부산");
         Files.writeString(output, "미커밋", StandardOpenOption.APPEND);
-        ItemStreamReader<String> reader = application.getBean("cities", ItemStreamReader.class);
+        ItemStreamReader<String> reader = application.getBean("cityReader", ItemStreamReader.class);
         ItemStreamWriter<String> writer = application.getBean("receipts", ItemStreamWriter.class);
         var step = new StepBuilder("export", repository).<String, String>chunk(2)
-                .transactionManager(transactions).reader(reader).writer(writer).build();
+                .transactionManager(transactions).reader(reader).listener((StepExecutionListener) reader).writer(writer).build();
         var job = new JobBuilder("receipts", repository).start(step).build();
         var resumed = policy.run(job, params);
         assertThat(resumed.getStatus()).as(resumed.getAllFailureExceptions().toString()).isEqualTo(BatchStatus.COMPLETED);
@@ -168,6 +168,7 @@ class Batch6Test {
         assertThat(saved.getWriteCount()).isEqualTo(2);
         var state = saved.getExecutionContext();
         assertThat(state.getInt("receipts.sequence")).isEqualTo(4);
+        assertThat(state.getInt("org.springframework.batch.item.export.cities")).isEqualTo(4);
         assertThat(state.getLong("sales.output.written")).isEqualTo(4);
         assertThat(state.getLong("sales.output.current.count")).isEqualTo(Files.size(output));
         assertThat(state.containsKey("sales.cursor.read.count")).isTrue();
@@ -248,35 +249,5 @@ class Batch6Test {
         var running = new JobBuilder("dispatch", repository).start(step).build();
         assertThat(policy.run(running, parameters(4)).getStatus()).isEqualTo(BatchStatus.COMPLETED);
         assertThat(repository.getJobInstance("dispatch", parameters(5))).isNull();
-    }
-}
-
-// Batch 6 API로 빌드한 동일한 사용자 빈입니다. XML과 상태 키는 Batch 5에서 그대로 가져옵니다.
-class ReceiptWriter implements ItemStreamWriter<String> {
-    private final ItemStreamWriter<String> output;
-    private int sequence;
-
-    ReceiptWriter(ItemStreamWriter<String> output) {
-        this.output = output;
-    }
-
-    @Override public void open(ExecutionContext state) {
-        sequence = state.getInt("receipts.sequence");
-        output.open(state);
-    }
-
-    @Override public void write(Chunk<? extends String> items) throws Exception {
-        Chunk<String> numbered = new Chunk<>();
-        items.forEach(city -> numbered.add(++sequence + ":" + city));
-        output.write(numbered);
-    }
-
-    @Override public void update(ExecutionContext state) {
-        output.update(state);
-        state.putInt("receipts.sequence", sequence);
-    }
-
-    @Override public void close() {
-        output.close();
     }
 }
