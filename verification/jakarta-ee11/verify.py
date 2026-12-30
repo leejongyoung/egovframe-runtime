@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 from continuity import verify_continuity
+from replication import verify_promotion
 
 
 ROOT = Path(__file__).resolve().parent
@@ -23,12 +24,14 @@ TARGET = ROOT / 'target'
 class Database:
     """Run native DB tools inside a disposable container, never against a host DB."""
 
-    def __init__(self, engine, container, password, port, readiness):
-        self.engine = engine
+    def __init__(self, image, container, password, port, admin_password):
+        self.image = image
+        self.engine = engine = image.split(':')[0]
         self.container = container
         self.password = password
         self.port = port
-        self.readiness = readiness
+        self.admin_password = admin_password
+        self.removed = False
         if engine == 'postgres':
             self.client = ['psql', '-X', '-qAt', '-P', 'null=<NULL>', '-v', 'ON_ERROR_STOP=1', '-U', 'probe', 'jakarta_probe']
             self.dump = ['pg_dump', '-U', 'probe', '--clean', '--if-exists', '--no-owner',
@@ -39,9 +42,20 @@ class Database:
             dump = ['mysqldump', '--no-tablespaces', '--set-gtid-purged=OFF'] if engine == 'mysql' else ['mariadb-dump']
             self.dump = [*dump, '--single-transaction', '--add-drop-table', *common]
 
+    def remove(self):
+        if not self.removed:
+            subprocess.run(['docker', 'rm', '-fv', self.container], check=True)
+            self.removed = True
+
     def connect(self, env):
+        if self.engine == 'postgres':
+            ready = ['docker', 'exec', self.container, 'pg_isready', '-q', '-h', '127.0.0.1',
+                     '-U', 'probe', '-d', 'jakarta_probe']
+        else:
+            ready = ['docker', 'exec', '-e', 'MYSQL_PWD', self.container, self.engine,
+                     '-h', '127.0.0.1', '-u', 'probe', 'jakarta_probe', '-e', 'SELECT 1']
         deadline = time.monotonic() + 90
-        while subprocess.run(self.readiness, env=dict(os.environ, MYSQL_PWD=self.password),
+        while subprocess.run(ready, env=dict(os.environ, MYSQL_PWD=self.password),
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
             if time.monotonic() >= deadline:
                 raise TimeoutError(self.engine)
@@ -72,7 +86,7 @@ class Database:
 
 
 @contextmanager
-def databases():
+def databases(*, replicated=False):
     # Publish only loopback ports; never pass a caller-supplied JDBC URL to Hibernate.
     env = os.environ.copy()
     instances = {}
@@ -86,22 +100,22 @@ def databases():
                 port = 5432
                 settings['POSTGRES_DB'] = 'jakarta_probe'
                 args = []
-                options = []
-                ready = ['pg_isready', '-q', '-h', '127.0.0.1', '-U', 'probe', '-d', 'jakarta_probe']
             else:
                 port = 3306
                 settings[prefix + '_DATABASE'] = 'jakarta_probe'
                 settings[prefix + '_ROOT_PASSWORD'] = secrets.token_hex(20)
                 args = ['--character-set-server=utf8mb4', '--collation-server=utf8mb4_unicode_ci']
-                options = ['-e', 'MYSQL_PWD']
-                ready = [engine, '-h', '127.0.0.1', '-u', 'probe', 'jakarta_probe', '-e', 'SELECT 1']
+                if replicated:
+                    args.extend(['--server-id=11', '--log-bin=probe-bin', '--binlog-format=ROW', '--sync-binlog=1'])
+                    if engine == 'mysql':
+                        args.append('--plugin-load-add=semisync_source.so')
             flags = [item for key in settings for item in ('-e', key)]
             container = subprocess.check_output([
                 'docker', 'run', '-d', '-p', f'127.0.0.1::{port}', *flags, image, *args],
                 env={**os.environ, **settings}, text=True).strip()
-            containers.callback(subprocess.run, ['docker', 'rm', '-fv', container], check=True)
-            readiness = ['docker', 'exec', *options, container, *ready]
-            instances[engine] = Database(engine, container, password, port, readiness)
+            db = Database(image, container, password, port, settings.get(prefix + '_ROOT_PASSWORD'))
+            containers.callback(db.remove)
+            instances[engine] = db
 
         for db in instances.values():
             db.connect(env)
@@ -135,11 +149,12 @@ def package(maven, java17):
         legacy('recover', env, java17)
 
     # Independent recovery: no candidate DB or baseline recovery writes can be reused.
-    with databases() as (env, restored):
+    with databases(replicated=True) as (env, restored):
         for name, db in restored.items():
             db.restore(cutover[name])
         legacy('resume', env, java17)
         verify_continuity(ROOT, env, restored)
+        verify_promotion(ROOT, env, restored)
 
     for phase in ('seed', 'recover', 'resume'):
         folder = f'{phase}-reports'

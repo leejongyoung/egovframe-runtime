@@ -61,12 +61,12 @@ def gateway(backend):
 
 
 @contextmanager
-def worker(root, env, actor):
+def worker(root, env, actor, log_name=None):
     # Reuse the exact JDK and test classpath that verified the corresponding DB mapping.
     reports = root / ('target/migrate-reports' if actor == 'NEW' else 'legacy/target/seed-reports')
     suite = ET.parse(reports / 'TEST-probe.jpa.MigrationIT.xml')
     props = {item.get('name'): item.get('value') for item in suite.findall('./properties/property')}
-    log = root / 'target' / f'worker-{actor}.log'
+    log = root / 'target' / f'worker-{log_name or actor}.log'
     with tempfile.TemporaryDirectory() as folder, log.open('w') as output:
         ready = Path(folder) / 'port'
         command = [Path(props['java.home']) / 'bin/java', '-cp', props['java.class.path'],

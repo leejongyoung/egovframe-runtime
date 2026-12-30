@@ -38,6 +38,7 @@ jobs:
             verification/jakarta-ee11/target/*-reports/TEST-*.xml
             verification/jakarta-ee11/target/cases.txt
             verification/jakarta-ee11/target/continuity.json
+            verification/jakarta-ee11/target/promotion.json
             verification/jakarta-ee11/target/*.log
   compare:
     runs-on: ubuntu-latest
