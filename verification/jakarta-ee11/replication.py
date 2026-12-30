@@ -145,15 +145,23 @@ def drain_and_promote(replica):
     require(admin(replica, 'SELECT @@global.read_only;') == '0', 'Still read-only')
 
 
+def promote_if_fenced(primary, replica, source_disk, replica_disk):
+    # Loss of the replication link alone must never authorize a second writer.
+    if docker('ps', '-aq', '--filter', 'id=' + primary.container):
+        return False
+    if docker('volume', 'ls', '-q', '--filter', 'name=' + source_disk):
+        return False
+    require(volume(replica) == replica_disk, 'Standby storage changed')
+    drain_and_promote(replica)
+    return True
+
+
 def monitor(notice, primary, replica, source_disk, replica_disk):
     # A stopped process or an unreachable Docker daemon is not proof of fencing.
     output, _ = notice.communicate(timeout=180)
     require(notice.returncode == 0 and output.strip() == '137', 'Primary was not killed')
     observed = time.monotonic()
-    wait_until('primary fencing', lambda: not docker('ps', '-aq', '--filter', 'id=' + primary.container)
-               and not docker('volume', 'ls', '-q', '--filter', 'name=' + source_disk))
-    require(volume(replica) == replica_disk, 'Standby storage changed')
-    drain_and_promote(replica)
+    wait_until('primary fencing', lambda: promote_if_fenced(primary, replica, source_disk, replica_disk))
     return round((time.monotonic() - observed) * 1000)
 
 

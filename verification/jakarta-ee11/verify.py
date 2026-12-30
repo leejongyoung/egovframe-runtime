@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 from continuity import verify_continuity
+from disaster import archive_and_lose, restore_archive
 from replication import verify_promotion
 
 
@@ -123,7 +124,7 @@ def databases(*, replicated=False):
 
 
 def legacy(phase, env, java17):
-    goals = ['clean', 'test'] if phase == 'seed' else ['surefire:test']
+    goals = ['clean', 'test'] if phase in ('seed', 'rebuild') else ['surefire:test']
     subprocess.run(['mvn', '-B', '-ntp', '-s', ROOT.parents[1] / '.github/maven-settings.xml',
                     '-f', 'legacy/pom.xml', f'-Dtest=MigrationIT#{phase}', f'-Dreports={phase}-reports', *goals],
                    check=True, env=dict(env, JAVA_HOME=str(java17), PATH=str(java17 / 'bin') + os.pathsep + env['PATH']))
@@ -155,6 +156,11 @@ def package(maven, java17):
         legacy('resume', env, java17)
         verify_continuity(ROOT, env, restored)
         verify_promotion(ROOT, env, restored)
+
+    with databases(replicated=True) as (env, primaries):
+        for name, db in primaries.items():
+            db.restore(cutover[name])
+        archive_and_lose(ROOT, env, primaries)
 
     for phase in ('seed', 'recover', 'resume'):
         folder = f'{phase}-reports'
@@ -224,13 +230,29 @@ def report(mode):
     return sorted(cases)
 
 
+def rebuild(archive, java17):
+    with databases() as (env, destinations):
+        restore_archive(archive, destinations)
+        legacy('rebuild', env, java17)
+    folder = 'rebuild-reports'
+    shutil.copytree(ROOT / 'legacy/target' / folder, TARGET / folder, dirs_exist_ok=True)
+    if len(report('rebuild')) != len(destinations):
+        raise RuntimeError('Incomplete archive recovery')
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('boot', choices=['4.1.4', '4.2.1'])
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument('boot', nargs='?', choices=['4.1.4', '4.2.1'])
+    action.add_argument('--rebuild', type=Path, help='Restore only the synthetic archive from a completed producer')
     args = parser.parse_args()
+    archive = args.rebuild.resolve() if args.rebuild else None
     os.chdir(ROOT)
-    java = Path(os.environ['JAVA_HOME'])
     java17 = Path(os.environ['JAVA17_HOME'])
+    if archive:
+        rebuild(archive, java17)
+        return
+    java = Path(os.environ['JAVA_HOME'])
     maven = ['mvn', '-B', '-ntp', f'-Dboot.version={args.boot}']
     subprocess.run(['mvn', '-v'], check=True)
     subprocess.run([java17 / 'bin/java', '-version'], check=True)
@@ -261,6 +283,8 @@ def main():
         if report('jar17') != [case.replace('jar ', 'jar17 ', 1) for case in cases if case.startswith('jar ')]:
             raise RuntimeError('Different JAR test selection on Java 17')
     (TARGET / 'cases.txt').write_text('\n'.join(cases) + '\n', encoding='utf-8')
+    if os.environ.get('GITHUB_ACTIONS') != 'true':
+        rebuild(TARGET / 'vault', java17)
 
 
 if __name__ == '__main__':

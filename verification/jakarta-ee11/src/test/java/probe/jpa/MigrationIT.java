@@ -63,7 +63,7 @@ class MigrationIT {
         }
     }
 
-    private enum Phase { SEED, MIGRATE, RECOVER, RESUME }
+    private enum Phase { SEED, MIGRATE, RECOVER, RESUME, REBUILD }
 
     private AnnotationConfigApplicationContext open(Database database, Phase phase) {
         boolean candidate = phase == Phase.MIGRATE;
@@ -184,6 +184,28 @@ class MigrationIT {
             assertEquals("RESUME", edited.getModifiedBy());
             assertEquals("재개 후 등록", employees.findById(8).orElseThrow().getName());
             assertEquals(6, employees.count());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Database.class)
+    void rebuild(Database database) {
+        try (var context = open(database, Phase.REBUILD)) {
+            var employees = context.getBean(EmployeeRepository.class);
+            assertEquals(6, employees.count());
+            assertNotNull(employees.findById(2).orElseThrow().getDeletedDate());
+            assertEquals("마지막 '커밋'", employees.findById(6).orElseThrow().getName());
+            assertTrue(employees.findById(7).isEmpty());
+            Employee accepted = employees.findById(8).orElseThrow();
+            assertEquals("drain", accepted.getName());
+            assertEquals("NEW", accepted.getCreatedBy());
+            assertEquals("연속성", accepted.getDept());
+            Employee added = employees.save(new Employee("재해 복구 후 등록", "운영"));
+            assertTrue(added.getId() > accepted.getId());
+            Employee reread = employees.findById(added.getId()).orElseThrow();
+            assertEquals("재해 복구 후 등록", reread.getName());
+            assertEquals("REBUILD", reread.getCreatedBy());
+            assertEquals(7, employees.count());
         }
     }
 
