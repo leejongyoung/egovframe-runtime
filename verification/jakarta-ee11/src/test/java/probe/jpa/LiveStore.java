@@ -69,7 +69,11 @@ public final class LiveStore {
         }
     }
 
-    private void protect(Store store, Database db, String path, int id) {
+    private void protect(Store store, Database db, String path, Employee employee) {
+        int id = employee.getId();
+        // Rollback removes both the business row and the unique operation witness.
+        store.manager.createNativeQuery("INSERT INTO probe_commit (op_key, employee_id) VALUES (?1, ?2)")
+                .setParameter(1, employee.getName()).setParameter(2, id).executeUpdate();
         // Use the inserting transaction's view, including DB-rounded audit timestamps.
         String quote = db == Database.POSTGRESQL ? "quote_nullable" : "QUOTE";
         String columns = "id,name,dept,created_by,created_date,modified_by,modified_date,deleted_date";
@@ -147,19 +151,26 @@ public final class LiveStore {
         }
     }
 
+    private record Registration(Employee row, boolean repeated) {
+    }
+
     private void execute(HttpExchange exchange, Database database, String key, String path) throws IOException {
         Store store = stores.get(database);
         String gate = exchange.getRequestURI().getQuery();
         try {
-            Employee row = store.transactions.execute(status -> {
+            Registration result = store.transactions.execute(status -> {
                 Employee existing = store.lookup(key);
                 if (recorder != null && existing != null && exchange.getRequestMethod().equals("POST")) {
-                    // An existing row alone is not proof of a remote commit decision.
-                    throw new Unconfirmed("existing", null);
+                    var proof = store.manager.createNativeQuery("SELECT employee_id FROM probe_commit "
+                            + "WHERE op_key = ?1 AND employee_id = ?2 AND confirmed = 1")
+                            .setParameter(1, key).setParameter(2, existing.getId()).getResultList();
+                    if (proof.isEmpty()) {
+                        throw new Unconfirmed("existing", null);
+                    }
+                    return new Registration(existing, true);
                 }
-                // A single writer retries an uncertain operation only after its predecessor has exited.
                 if (existing != null || exchange.getRequestMethod().equals("GET")) {
-                    return existing;
+                    return new Registration(existing, false);
                 }
                 if ("durable".equals(gate)) {
                     store.employees.findById(1).orElseThrow().setDept("보관 후 수정");
@@ -167,7 +178,7 @@ public final class LiveStore {
                 }
                 Employee saved = store.employees.saveAndFlush(new Employee(key, "연속성"));
                 if (recorder != null) {
-                    protect(store, database, path, saved.getId());
+                    protect(store, database, path, saved);
                 }
                 if (ship) {
                     store.manager.createNativeQuery("insert into probe_outbox select * from crud_employee where id = ?1")
@@ -178,8 +189,9 @@ public final class LiveStore {
                 } else if ("before".equals(gate)) {
                     hold(path, crash);
                 }
-                return saved;
+                return new Registration(saved, false);
             });
+            Employee row = result.row();
             if ("publish".equals(gate)) {
                 CountDownLatch receipt = new CountDownLatch(1);
                 publishing.put(path, receipt);
@@ -197,7 +209,8 @@ public final class LiveStore {
             if (row == null) {
                 reply(exchange, 404, "missing");
             } else {
-                reply(exchange, 200, row.getId() + ":" + row.getName() + ":" + row.getCreatedBy());
+                reply(exchange, result.repeated() ? 409 : 200,
+                        row.getId() + ":" + row.getName() + ":" + row.getCreatedBy());
             }
         } catch (Unconfirmed failure) {
             reply(exchange, 503, failure.getMessage());

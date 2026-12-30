@@ -14,7 +14,9 @@ from threading import Thread
 
 from continuity import call, request, require, worker, write
 from journal import COLUMNS
-from replication import configure, docker, start_replica, volume, wait_until
+from reconciliation import (acknowledge, claim, create_witnesses, encode, inspect_pending, pending,
+                            recover, reject_duplicates, restore_witness)
+from replication import configure, docker, promote_if_fenced, start_replica, volume, wait_until
 from shipment import digest, persist, relay
 
 
@@ -22,10 +24,6 @@ ENGINES = {'postgres': 'POSTGRESQL', 'mysql': 'MYSQL', 'mariadb': 'MARIADB'}
 ROUNDS = ('first', 'readonly', 'disconnect', 'resumed', 'uncertain')
 REMOTE = os.environ.get('GITHUB_ACTIONS') == 'true'
 HOST = platform.system() + '-' + platform.machine()
-
-
-def encode(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True).encode()
 
 
 def record(folder, step, data):
@@ -56,6 +54,16 @@ def replay(folder):
     return sorted(confirmed, key=lambda pair: pair[0]['sequence'])
 
 
+def dispatch(folder, step, data):
+    if step in ('scan', 'restart'):
+        return {'pending': pending(folder)}
+    if step == 'repair':
+        return claim(folder, json.loads(data))
+    if step in ('rescan', 'replay'):
+        return {'records': replay(folder), 'pending': pending(folder)}
+    return record(folder, step, data)
+
+
 def receive(channel):
     root = Path('recording') / channel
     folder = root / 'store'
@@ -66,19 +74,22 @@ def receive(channel):
         steps.append(key + '-prepare')
         if key not in ('readonly', 'disconnect'):
             steps.append(key + '-commit')
-    for step in [*steps, 'replay']:
+    for step in [*steps, 'scan', 'restart', 'repair', 'rescan', 'replay']:
         path = root / f'sync-{step}.json'
         relay('receive', path, channel)
         data = path.read_bytes()
         if step == 'ready':
             require(json.loads(data)['sender'] == 'Linux-x86_64', 'Expected a Linux x64 producer')
             result = {'host': HOST}
-        elif step == 'replay':
-            result = {'records': replay(folder)}
         else:
-            result = record(folder, step, data)
+            result = dispatch(folder, step, data)
         result['request'] = digest(data)
-        report[step] = result if step != 'replay' else {'digest': digest(encode(result['records']))}
+        if 'records' in result:
+            report[step] = {'digest': digest(encode(result['records'])), 'pending': len(result['pending'])}
+        elif step in ('scan', 'restart'):
+            report[step] = {'pending': len(result['pending'])}
+        else:
+            report[step] = result
         ack = root / f'synced-{step}.json'
         persist(ack, encode(result))
         relay('publish', ack, channel)
@@ -105,13 +116,11 @@ class Recorder:
             relay('receive', ack)
             result = json.loads(ack.read_bytes())
             require(result.pop('request') == digest(data), 'Receipt belongs to a different request')
-        elif step == 'replay':
-            result = {'records': replay(self.folder)}
         else:
-            result = record(self.folder, step, data)
-        if step == 'replay':
-            self.report['replay'] = digest(encode(result['records']))
-        elif step != 'ready':
+            result = dispatch(self.folder, step, data)
+        if 'records' in result:
+            self.report[step] = digest(encode(result['records']))
+        elif step not in ('ready', 'scan', 'restart', 'repair'):
             self.report['receipts'][step] = result
         return result
 
@@ -155,7 +164,7 @@ def exercise(port, queue, pool, recorder, sources, replicas):
         requests = {db: pool.submit(request, port, 'POST', path, 195) for db, path in paths.items()}
         images, gates = batch(queue, 'prepare', paths, requests)
         require(all(source.rows() == before[db] for db, source in sources.items()), 'Commit before remote write')
-        frame = {'sequence': index, 'images': images}
+        frame = {'sequence': index, 'key': 'sync-' + key, 'images': images}
         receipt = recorder.exchange(key + '-prepare', frame)
         if key == 'readonly':
             require(receipt == {'error': 'EACCES'}, 'Expected actual permission failure')
@@ -184,6 +193,7 @@ def exercise(port, queue, pool, recorder, sources, replicas):
             continue
         require(receipt == {'digest': digest(encode(decision))}, 'Invalid durable decision receipt')
         require(not any(task.done() for task in requests.values()), 'Success before decision receipt')
+        acknowledge(sources, frame, decision)
         release(gates, 204)
         for db, task in requests.items():
             expected = f'{ids[db]}:sync-{key}:NEW'
@@ -201,9 +211,11 @@ def verify_durable(root, databases, cutover):
         env, sources = stack.enter_context(databases(replicated=True))
         for name, source in sources.items():
             source.restore(cutover[name])
+            create_witnesses(source)
         replicas = {name: start_replica(source, stack, network) for name, source in sources.items()}
+        standby = env.copy()
         for name, replica in replicas.items():
-            replica.connect({})
+            replica.connect(standby)
             configure(sources[name], replica, network)
         nodes = [*sources.values(), *replicas.values()]
         disks = {volume(db) for db in nodes}
@@ -216,33 +228,54 @@ def verify_durable(root, databases, cutover):
         env['JAKARTA_RECORDER_PORT'] = str(bridge.server_port)
         with ThreadPoolExecutor(max_workers=3) as pool, worker(root, env, 'NEW', 'durable') as (process, port):
             approved = exercise(port, bridge.pending, pool, recorder, sources, replicas)
-            docker('kill', '--signal=KILL', *(db.container for db in nodes))
+            process.kill()
+        # No pending request or transaction image is carried across the writer restart.
+        inspect_pending(recorder, sources, replicas)
+        pairs = {name: (volume(db), volume(replicas[name])) for name, db in sources.items()}
+        docker('kill', '--signal=KILL', *(db.container for db in sources.values()))
+        for name, source in sources.items():
+            source.remove()
+            require(promote_if_fenced(source, replicas[name], *pairs[name]), 'Primary not fenced')
+        standby['JAKARTA_RECORDER_PORT'] = str(bridge.server_port)
+        with worker(root, standby, 'NEW', 'reconcile') as (process, port):
+            repaired = recover(recorder, replicas, ENGINES, port)
+            approved.update(repaired)
+            docker('kill', '--signal=KILL', *(db.container for db in replicas.values()))
             process.kill()
     require(len(disks) == 6 and disks.isdisjoint(docker('volume', 'ls', '-q').splitlines()), 'Source disks remain')
-    records = recorder.exchange('replay', {})['records']
-    require(len(records) == 2, 'Unexpected number of confirmed batches')
+    archive = recorder.exchange('replay', {})
+    records = archive['records']
+    require(len(records) == 3 and len(archive['pending']) == 1 and recorder.report['rescan'] == recorder.report['replay'],
+            'Reconciliation changed after loss of both databases')
     with databases() as (env, recovered):
         for name, db in recovered.items():
             db.restore(cutover[name])
-        for key, (image, decision) in zip(('first', 'resumed'), records):
-            for phase, data in [('prepare', image), ('commit', decision)]:
-                require(digest(encode(data)) == recorder.report['receipts'][key + '-' + phase]['digest'],
-                        'Replayed data differs from acknowledged data')
+            create_witnesses(db)
+        for image, decision in records:
+            key = image['key'].removeprefix('sync-')
+            receipts = recorder.report['receipts']
+            require(digest(encode(image)) == receipts[key + '-prepare']['digest'] == decision['prepared'],
+                    'Replayed image differs from acknowledged data')
+            confirmed = receipts[key + '-commit'].get('digest') or recorder.report['repair']['digest']
+            require(digest(encode(decision)) == confirmed, 'Replayed decision differs from confirmed data')
             for name, db in recovered.items():
                 sql = f"INSERT INTO crud_employee ({','.join(COLUMNS)}) VALUES ({image['images'][name]});"
                 if name == 'postgres':
                     sql += f" SELECT setval('crud_employee_id_seq',{int(decision['ids'][name])},true);"
                 db.run(db.client, sql.encode())
                 require(digest(db.rows()) == decision['rows'][name], name + ': replay mismatch')
+                restore_witness(db, int(decision['ids'][name]))
+        with worker(root, dict(env, JAKARTA_RECORDER_PORT=standby['JAKARTA_RECORDER_PORT']), 'NEW', 'retry') as (_, port):
+            reject_duplicates(port, approved, recovered)
         with worker(root, env, 'OLD', 'durable-replay') as (_, port):
             for path, receipt in approved.items():
                 require(call(port, 'GET', path) == receipt, 'Missing acknowledged write')
             for engine in ENGINES.values():
-                for key in ('readonly', 'disconnect', 'uncertain'):
+                for key in ('readonly', 'disconnect'):
                     call(port, 'GET', f'/{engine}/sync-{key}', expected=404)
                 path = f'/{engine}/sync-recovered'
                 require(write(port, path, 'OLD') == call(port, 'GET', path), 'Could not resume writes')
-    recorder.report.update(lost_disks=len(disks), approved_recovered=approved)
+    recorder.report.update(lost_disks=len(disks), confirmed_recovered=approved, reconciled=repaired)
     persist(root / 'target/durable.json', encode(recorder.report))
 
 
