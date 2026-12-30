@@ -26,7 +26,7 @@ class Database:
         self.container = container
         self.password = password
         if engine == 'postgres':
-            self.client = ['psql', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-U', 'probe', 'jakarta_probe']
+            self.client = ['psql', '-X', '-qAt', '-P', 'null=<NULL>', '-v', 'ON_ERROR_STOP=1', '-U', 'probe', 'jakarta_probe']
             self.dump = ['pg_dump', '-U', 'probe', '--clean', '--if-exists', '--no-owner',
                          '--no-privileges', 'jakarta_probe']
         else:
@@ -44,9 +44,14 @@ class Database:
         return self.run(self.client, b'SELECT id, name, dept, created_by, created_date, modified_by, '
                                      b'modified_date, deleted_date FROM crud_employee ORDER BY id;')
 
-    def restore(self, backup, original):
-        self.run(self.client, backup)
-        if self.rows() != original:
+    def checkpoint(self):
+        # The only writer has exited. Keep the comparison rows and dump outside its container.
+        return self.rows(), self.run(self.dump)
+
+    def restore(self, checkpoint):
+        expected, dump = checkpoint
+        self.run(self.client, dump)
+        if self.rows() != expected:
             raise RuntimeError(f'{self.engine}: restored rows differ from the source')
 
 
@@ -108,21 +113,28 @@ def package(maven, java17):
     # Each JVM exits before the dump or restore, so there are no concurrent writers.
     with databases() as (env, sources):
         legacy('seed', env, java17)
-        originals = {name: db.rows() for name, db in sources.items()}
-        backups = {name: db.run(db.dump) for name, db in sources.items()}
+        baseline = {name: db.checkpoint() for name, db in sources.items()}
 
     with databases() as (env, targets):
         subprocess.run([*maven, 'clean', 'package'], check=True, env=env)
         for name, db in targets.items():
-            db.restore(backups[name], originals[name])
+            db.restore(baseline[name])
         subprocess.run([*maven, 'surefire:test', '-Dtest=MigrationIT#migrate', '-Dreports=migrate-reports'],
                        check=True, env=env)
+        cutover = {name: db.checkpoint() for name, db in targets.items()}
         for name, db in targets.items():
-            if db.rows() == originals[name]:
+            if cutover[name][0] == baseline[name][0]:
                 raise RuntimeError(f'{name}: no committed changes before recovery')
-            db.restore(backups[name], originals[name])
+            db.restore(baseline[name])
         legacy('recover', env, java17)
-    for phase in ('seed', 'recover'):
+
+    # Independent recovery: no candidate DB or baseline recovery writes can be reused.
+    with databases() as (env, restored):
+        for name, db in restored.items():
+            db.restore(cutover[name])
+        legacy('resume', env, java17)
+
+    for phase in ('seed', 'recover', 'resume'):
         folder = f'{phase}-reports'
         shutil.copytree(ROOT / 'legacy/target' / folder, TARGET / folder)
 
@@ -214,7 +226,7 @@ def main():
         contracts.append([case.removeprefix(prefix) for case in cases if case.startswith(prefix)])
     if not contracts[0] or not contracts[0] == contracts[1] == contracts[2]:
         raise RuntimeError(f'Database test selection differs: {contracts}')
-    for phase in ('seed', 'migrate', 'recover'):
+    for phase in ('seed', 'migrate', 'recover', 'resume'):
         results = report(phase)
         if len(results) != len(contracts):
             raise RuntimeError(f'Incomplete database coverage: {phase}')

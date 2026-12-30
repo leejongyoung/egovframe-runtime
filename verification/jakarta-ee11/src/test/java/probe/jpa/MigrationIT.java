@@ -63,7 +63,7 @@ class MigrationIT {
         }
     }
 
-    private enum Phase { SEED, MIGRATE, RECOVER }
+    private enum Phase { SEED, MIGRATE, RECOVER, RESUME }
 
     private AnnotationConfigApplicationContext open(Database database, Phase phase) {
         boolean candidate = phase == Phase.MIGRATE;
@@ -133,11 +133,57 @@ class MigrationIT {
                 assertEquals(5, employees.save(new Employee("전환 후 등록", "신규")).getId());
             });
             assertEquals(4, employees.findByDeletedDateIsNull().size());
-            Employee changed = employees.findById(1).orElseThrow();
-            assertEquals("이행", changed.getDept());
-            assertEquals("SEED", changed.getCreatedBy());
-            assertEquals("MIGRATE", changed.getModifiedBy());
-            assertEquals("전환 후 등록", employees.findById(5).orElseThrow().getName());
+            tx.executeWithoutResult(status -> {
+                employees.findById(5).orElseThrow().setDept("전환 후 수정");
+                employees.softDeleteById(2);
+                assertEquals(6, employees.save(new Employee("마지막 '커밋'", null)).getId());
+            });
+            // A flushed but aborted insert advances the identity without adding a row.
+            tx.executeWithoutResult(status -> {
+                employees.findById(1).orElseThrow().setDept("취소");
+                assertEquals(7, employees.saveAndFlush(new Employee("취소", "취소")).getId());
+                status.setRollbackOnly();
+            });
+            assertCutover(employees);
+        }
+    }
+
+    private void assertCutover(EmployeeRepository employees) {
+        assertEquals(5, employees.count());
+        assertEquals(List.of(1, 3, 5, 6), employees.findByDeletedDateIsNull().stream().map(Employee::getId).sorted().toList());
+        Employee changed = employees.findById(1).orElseThrow();
+        assertEquals("이행", changed.getDept());
+        assertEquals("SEED", changed.getCreatedBy());
+        assertEquals("MIGRATE", changed.getModifiedBy());
+        assertNotNull(employees.findById(2).orElseThrow().getDeletedDate());
+        assertNull(employees.findById(3).orElseThrow().getDeletedDate());
+        Employee added = employees.findById(5).orElseThrow();
+        assertEquals("전환 후 등록", added.getName());
+        assertEquals("전환 후 수정", added.getDept());
+        assertEquals("MIGRATE", added.getCreatedBy());
+        Employee last = employees.findById(6).orElseThrow();
+        assertEquals("마지막 '커밋'", last.getName());
+        assertNull(last.getDept());
+        assertEquals("MIGRATE", last.getCreatedBy());
+        assertTrue(employees.findById(7).isEmpty());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Database.class)
+    void resume(Database database) {
+        try (var context = open(database, Phase.RESUME)) {
+            var employees = context.getBean(EmployeeRepository.class);
+            assertCutover(employees);
+            new TransactionTemplate(context.getBean(JpaTransactionManager.class)).executeWithoutResult(status -> {
+                employees.findById(5).orElseThrow().setDept("구버전 재개");
+                assertEquals(8, employees.save(new Employee("재개 후 등록", "운영")).getId());
+            });
+            Employee edited = employees.findById(5).orElseThrow();
+            assertEquals("구버전 재개", edited.getDept());
+            assertEquals("MIGRATE", edited.getCreatedBy());
+            assertEquals("RESUME", edited.getModifiedBy());
+            assertEquals("재개 후 등록", employees.findById(8).orElseThrow().getName());
+            assertEquals(6, employees.count());
         }
     }
 
