@@ -15,6 +15,7 @@ import javax.sql.DataSource;
 
 import org.egovframe.rte.bat.core.item.composite.reader.EgovCompositeCursorReader;
 import org.egovframe.rte.bat.core.item.file.EgovFlatFileByteReader;
+import org.egovframe.rte.bat.core.item.file.EgovIndexFileReader;
 import org.egovframe.rte.bat.core.item.file.mapping.EgovByteLineMapper;
 import org.egovframe.rte.bat.core.operation.EgovBatchSummaryListener;
 import org.egovframe.rte.bat.core.operation.EgovJobExecutionPolicyLauncher;
@@ -47,6 +48,8 @@ import org.springframework.batch.infrastructure.item.ItemStreamException;
 import org.springframework.batch.infrastructure.item.ItemStreamReader;
 import org.springframework.batch.infrastructure.item.ItemStreamWriter;
 import org.springframework.batch.infrastructure.item.database.JdbcCursorItemReader;
+import org.springframework.batch.infrastructure.item.file.mapping.DefaultLineMapper;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineTokenizer;
 import org.springframework.batch.infrastructure.repeat.RepeatStatus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootVersion;
@@ -54,6 +57,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.SpringVersion;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -372,6 +376,54 @@ class Batch6Test {
                 .isInstanceOf(JobInstanceAlreadyCompleteException.class);
         assertThat(jdbc.queryForList("select item from deliveries where day_id=3 order by item", Integer.class))
                 .containsExactly(1, 2);
+    }
+
+    @Test
+    void restartIndexedInputAfterRotationAndRestore(@TempDir Path dir) throws Exception {
+        var original = Files.writeString(dir.resolve("sales_NDX_20261230090000.csv"), "1\n2\n3\n");
+        var params = parameters(9);
+        var failed = policy.run(indexedSales(dir, true), params);
+        assertThat(failed.getStatus()).isEqualTo(BatchStatus.FAILED);
+        assertThat(jdbc.queryForList("select item from deliveries where day_id=9", Integer.class)).containsExactly(1);
+
+        Files.writeString(dir.resolve("sales_NDX_20261231090000.csv"), "4\n5\n6\n");
+        Path backup = Files.move(original, dir.resolve("original.bak"));
+        var missing = policy.run(indexedSales(dir, false), params);
+        assertThat(missing.getStatus()).isEqualTo(BatchStatus.FAILED);
+        assertThat(jdbc.queryForList("select item from deliveries where day_id=9", Integer.class)).containsExactly(1);
+
+        Files.move(backup, original);
+        var resumed = policy.run(indexedSales(dir, false), params);
+        assertThat(resumed.getJobInstanceId()).isEqualTo(failed.getJobInstanceId());
+        assertThat(resumed.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(jdbc.queryForList("select item from deliveries where day_id=9 order by item", Integer.class))
+                .containsExactly(1, 2, 3);
+        var fresh = policy.run(indexedSales(dir, false), parameters(10));
+        assertThat(fresh.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(jdbc.queryForList("select item from deliveries where day_id=10 order by item", Integer.class))
+                .containsExactly(4, 5, 6);
+    }
+
+    private Job indexedSales(Path dir, boolean interrupt) {
+        var reader = new EgovIndexFileReader<Integer>();
+        reader.setResourceLoader(new DefaultResourceLoader());
+        reader.setIndexResource(dir.toUri() + "sales_NDX(0).csv");
+        var mapper = new DefaultLineMapper<Integer>();
+        mapper.setLineTokenizer(new DelimitedLineTokenizer());
+        mapper.setFieldSetMapper(fields -> fields.readInt(0));
+        reader.setLineMapper(mapper);
+        var step = new StepBuilder("importSales", repository).<Integer, Integer>chunk(1)
+                .transactionManager(transactions).reader(reader)
+                .writer(chunk -> {
+                    for (int item : chunk) {
+                        jdbc.update("insert into deliveries values (?, ?)", StepSynchronizationManager.getContext()
+                                .getStepExecution().getJobParameters().getLong("day"), item);
+                        if (interrupt && item == 2) {
+                            throw new IllegalStateException("두 번째 행 커밋 전 실패");
+                        }
+                    }
+                }).build();
+        return new JobBuilder("indexedSales", repository).start(step).build();
     }
 
     @Test
