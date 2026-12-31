@@ -87,6 +87,10 @@ src/main/java/org/egovframe/rte/bat/
 - `EgovCommandLineRunner` — CLI 실행
 - `EgovSchedulerRunner`, `EgovSchedulerJCRunner` — 스케줄 연동
 
+### `core/operation`
+
+- `EgovJobExecutionPolicyLauncher` — 같은 Job 이름의 중복 실행 차단과 동시 실행 수 제한. 여러 서버가 같은 Job을 실행하거나 재시작할 수 있으면 `launchLock`에 `EgovJdbcResourceLock`을 지정
+
 ### `core/operation/lock`
 
 - `EgovJdbcResourceLock`, `EgovResourceLockStepListener`, `EgovResourceLockException` — 여러 서버가 공유하는 배치 자원의 DB 기반 배타 락
@@ -128,7 +132,7 @@ bash Batch/spring7/verify.sh 4.2.1
 
 기존 Batch 5 기본 키로 생성한 저장소에서는 DB별 공식 마이그레이션 SQL을 적용하고 `EgovBatch5JobKeyGenerator`를 `@EnableJdbcJobRepository`의 `jobKeyGenerator` 빈으로 지정하세요. 사용자 정의 키나 Batch 6 기본 키와 혼용하지 마세요. 새 DB에는 이 호환 설정이 필요하지 않습니다.
 
-PostgreSQL에서 병렬 Step을 사용한다면 `@EnableJdbcJobRepository(isolationLevelForCreate = Isolation.READ_COMMITTED)`로 설정하세요. 기본값 `SERIALIZABLE`에서는 Step 실행 이력을 동시에 등록하다가 `could not serialize access` 오류로 Job이 실패할 수 있습니다. 같은 Job 인스턴스의 동시 최초 실행은 `JOB_INST_UN` 제약 조건이 막습니다. 실패한 인스턴스의 동시 재시작은 두 설정 모두 막지 못하므로 한 곳에서만 재시작해 주세요.
+PostgreSQL에서 병렬 Step을 사용한다면 `@EnableJdbcJobRepository(isolationLevelForCreate = Isolation.READ_COMMITTED)`로 설정하세요. 기본값 `SERIALIZABLE`에서는 Step 실행 이력을 동시에 등록하다가 `could not serialize access` 오류로 Job이 실패할 수 있습니다. 같은 Job 인스턴스의 동시 최초 실행은 `JOB_INST_UN` 제약 조건이 막습니다. 실패한 인스턴스의 동시 재시작은 두 설정 모두 막지 못합니다. 여러 서버에서 재시작할 수 있다면 `EgovJobExecutionPolicyLauncher`의 `launchLock`을 설정하세요.
 
 `EgovSafeFlatFileItemWriter`를 생성할 때 `LineAggregator`를 생성자에 전달하세요. XML 설정도 `lineAggregator` 속성 대신 `<constructor-arg ref="lineAggregator"/>`를 사용합니다.
 
