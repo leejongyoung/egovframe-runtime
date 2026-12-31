@@ -39,6 +39,7 @@ class Batch5BinaryTest {
     static final String HISTORY = "egovframe.batch5.crl-state-dir";
     private static final String WITNESS = "egovframe.batch5.crl-witness";
     private static final String LEDGER = "egovframe.batch5.crl-ledger";
+    private static final String RELEASE_ROOT = "egovframe.batch5.crl-release-root";
     static final String PARTNER_CRL = CRL + ".partner";
     private static final String PARTNER_ISSUER = ISSUER + ".partner";
     private static final Path BASELINE = Path.of("baseline", "target", "test-classes");
@@ -175,7 +176,13 @@ class Batch5BinaryTest {
         return BASELINE.resolveSibling("ledger").resolve(file);
     }
 
+    static void activate(String name, String version) throws IOException {
+        Files.copy(list(version), BASELINE.resolveSibling("active").resolve(name + ".crl"),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    }
+
     static void commitList(String name, String version) throws IOException {
+        activate(name, version);
         Files.copy(list(version), ledger(name + ".crl"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     }
 
@@ -471,6 +478,72 @@ class Batch5BinaryTest {
         } finally {
             System.setProperty(LEDGER, url);
             System.setProperty(LEDGER + "-key", key);
+        }
+    }
+
+    @Test
+    void rejectFreshLedgerSignatureOnRetiredReleaseWithoutHistory(@TempDir Path dir) throws Exception {
+        Path jar = BASELINE.resolveSibling("single.jar");
+        Path save = Files.createFile(ledger("issuer.save"));
+        Path retired = ledger("issuer.retired");
+        try {
+            try (var loader = processorLoader(jar); var context = new GenericApplicationContext()) {
+                context.setClassLoader(loader);
+                load(context, LABEL);
+            }
+            Files.delete(save);
+            // 이전 승인서와 활성 증명은 보관하되 원장 서명은 요청마다 새로 받습니다.
+            activate("issuer", "revoked");
+            System.setProperty(HISTORY, dir.resolve("new-install").toString());
+            rejectBeforeOutput(dir, jar, SecurityException.class, "발행 승인 증명이 없거나 원장 CRL과 일치하지 않습니다");
+            Files.createFile(retired);
+            System.setProperty(HISTORY, dir.resolve("lost-volume").toString());
+            rejectBeforeOutput(dir, jar, SecurityException.class, "이번 요청에 대한 활성 발행본 증명");
+            Files.delete(retired);
+            publish("issuer", "issuer-new");
+            witness("issuer", "issuer-new");
+            commitList("issuer", "issuer-new");
+            System.setProperty(CRL, list("issuer-new").toString());
+            try (var loader = processorLoader(jar); var context = new GenericApplicationContext()) {
+                context.setClassLoader(loader);
+                load(context, LABEL);
+                @SuppressWarnings("unchecked")
+                ItemProcessor<String, String> processor = context.getBean("labels", ItemProcessor.class);
+                assertThat(processor.process(" 서울 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:서울");
+            }
+        } finally {
+            Files.deleteIfExists(save);
+            Files.deleteIfExists(retired);
+            Files.deleteIfExists(ledger("issuer.ticket"));
+            System.setProperty(CRL, list("current").toString());
+            publish("issuer", "current");
+            witness("issuer", "current");
+            commitList("issuer", "current");
+        }
+    }
+
+    @Test
+    void requireSeparateReleaseRootAndLiveProof(@TempDir Path dir) throws Exception {
+        Path jar = BASELINE.resolveSibling("single.jar");
+        String root = System.clearProperty(RELEASE_ROOT);
+        try {
+            rejectBeforeOutput(dir, jar, SecurityException.class, RELEASE_ROOT);
+            System.setProperty(RELEASE_ROOT, System.getProperty(LEDGER + "-key"));
+            rejectBeforeOutput(dir, jar, SecurityException.class, "원장과 독립된 발행 승인 키");
+            System.setProperty(RELEASE_ROOT, java.util.Base64.getEncoder().encodeToString(
+                    java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair().getPublic().getEncoded()));
+            rejectBeforeOutput(dir, jar, SecurityException.class, "발행 승인 증명");
+        } finally {
+            System.setProperty(RELEASE_ROOT, root);
+        }
+        for (String mode : new String[] {"offline", "no-live"}) {
+            Path marker = Files.createFile(ledger("issuer." + mode));
+            try {
+                rejectBeforeOutput(dir, jar, SecurityException.class,
+                        mode.equals("offline") ? "발행본 전용 공개 키가 없습니다" : "활성 발행본 증명");
+            } finally {
+                Files.deleteIfExists(marker);
+            }
         }
     }
 

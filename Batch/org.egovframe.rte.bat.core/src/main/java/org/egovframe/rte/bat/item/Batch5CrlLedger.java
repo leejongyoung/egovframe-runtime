@@ -26,9 +26,11 @@ import java.util.HexFormat;
 final class Batch5CrlLedger {
     private static final String LEDGER = "egovframe.batch5.crl-ledger";
     private static final String KEY = "egovframe.batch5.crl-ledger-key";
+    private static final String RELEASE_ROOT = "egovframe.batch5.crl-release-root";
     private static final SecureRandom RANDOM = new SecureRandom();
     private final URI base;
     private final PublicKey key;
+    private final PublicKey releaseRoot;
 
     Batch5CrlLedger() {
         base = URI.create(System.getProperty(LEDGER, ""));
@@ -36,11 +38,29 @@ final class Batch5CrlLedger {
                 || base.getRawQuery() != null || !base.getRawPath().endsWith("/")) {
             throw new SecurityException(LEDGER + "에 /로 끝나는 독립 발행 원장 HTTPS 주소가 필요합니다.");
         }
+        key = publicKey(KEY, System.getProperty(KEY, ""));
+        releaseRoot = publicKey(RELEASE_ROOT, System.getProperty(RELEASE_ROOT, ""));
+        if (key.equals(releaseRoot)) {
+            throw new SecurityException(RELEASE_ROOT + "에는 원장과 독립된 발행 승인 키가 필요합니다.");
+        }
+    }
+
+    private static PublicKey publicKey(String name, String value) {
         try {
-            byte[] encoded = Base64.getDecoder().decode(System.getProperty(KEY, ""));
-            key = KeyFactory.getInstance("Ed25519").generatePublic(new X509EncodedKeySpec(encoded));
+            byte[] encoded = Base64.getDecoder().decode(value);
+            return KeyFactory.getInstance("Ed25519").generatePublic(new X509EncodedKeySpec(encoded));
         } catch (GeneralSecurityException | IllegalArgumentException invalid) {
-            throw new SecurityException(KEY + "에 승인한 원장의 Ed25519 공개 키가 필요합니다.", invalid);
+            throw new SecurityException(name + "에 유효한 Ed25519 공개 키가 필요합니다.", invalid);
+        }
+    }
+
+    private static void requireProof(PublicKey signer, String message, String proof, String error)
+            throws GeneralSecurityException {
+        var verifier = Signature.getInstance("Ed25519");
+        verifier.initVerify(signer);
+        verifier.update(message.getBytes(StandardCharsets.US_ASCII));
+        if (proof == null || !verifier.verify(Base64.getDecoder().decode(proof))) {
+            throw new SecurityException(error);
         }
     }
 
@@ -57,14 +77,25 @@ final class Batch5CrlLedger {
         String nonce = HexFormat.of().formatHex(random);
         var response = Batch5DistributionPoint.download(base.resolve(ca + ".crl"), nonce);
         // CA, 요청, 실제 응답 본문을 모두 묶어 다른 CA의 증명이나 이전 응답 전체의 재사용을 거부합니다.
-        String message = "egovframe-batch-crl-v1\n" + ca + "\n" + nonce + "\n"
-                + HexFormat.of().formatHex(digest.digest(response.body())) + "\n";
-        var verifier = Signature.getInstance("Ed25519");
-        verifier.initVerify(key);
-        verifier.update(message.getBytes(StandardCharsets.US_ASCII));
-        if (response.proof() == null || !verifier.verify(Base64.getDecoder().decode(response.proof()))) {
-            throw new SecurityException("이번 요청에 대한 발행 원장 증명이 없거나 올바르지 않습니다.");
+        String hash = HexFormat.of().formatHex(digest.digest(response.body()));
+        String request = ca + "\n" + nonce + "\n" + hash + "\n";
+        requireProof(key, "egovframe-batch-crl-v1\n" + request, response.proof(),
+                "이번 요청에 대한 발행 원장 증명이 없거나 올바르지 않습니다.");
+
+        // 원장이 과거 목록에 다시 서명해도 발행 시 해당 목록에만 승인한 키를 대체할 수 없습니다.
+        if (response.releaseKey() == null) {
+            throw new SecurityException("CRL 발행본 전용 공개 키가 없습니다.");
         }
+        String release = ca + "\n" + hash + "\n" + response.releaseKey() + "\n";
+        requireProof(releaseRoot, "egovframe-batch-release-v1\n" + release, response.releaseProof(),
+                "발행 승인 증명이 없거나 원장 CRL과 일치하지 않습니다.");
+        var active = publicKey("Batch-CRL-Release-Key", response.releaseKey());
+        if (active.equals(key) || active.equals(releaseRoot)) {
+            throw new SecurityException("CRL 발행본 전용 키를 원장이나 발행 승인 키로 겸용할 수 없습니다.");
+        }
+        // 과거 발행 승인서는 계속 유효할 수 있으므로 현재도 그 키로 응답할 수 있는지 확인합니다.
+        requireProof(active, "egovframe-batch-live-v1\n" + request, response.liveProof(),
+                "이번 요청에 대한 활성 발행본 증명이 없거나 올바르지 않습니다.");
         return response.body();
     }
 }

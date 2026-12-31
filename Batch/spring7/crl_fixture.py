@@ -14,6 +14,41 @@ import threading
 from urllib.parse import urlsplit
 
 
+def sign(key, message):
+    with tempfile.NamedTemporaryFile() as payload:
+        payload.write(message.encode('ascii'))
+        payload.flush()
+        signature = subprocess.check_output(['openssl', 'pkeyutl', '-sign', '-rawin', '-inkey',
+                                             key, '-in', payload.name])
+    return base64.b64encode(signature).decode('ascii')
+
+
+class Publisher:
+    """Issue only for the test operator's active files, never for the ledger's response body."""
+
+    def __init__(self, keys, active):
+        self.keys = keys
+        self.active = active
+        self.releases = {}
+        self.lock = threading.Lock()
+
+    def attest(self, ca, name, nonce):
+        with self.lock:
+            digest = hashlib.sha256((self.active / name).read_bytes()).hexdigest()
+            current = self.releases.get(ca)
+            key = self.keys / (ca + '.key')
+            if not current or current[0] != digest:
+                key.unlink(missing_ok=True)
+                subprocess.run(['openssl', 'genpkey', '-algorithm', 'Ed25519', '-out', key], check=True)
+                der = subprocess.check_output(['openssl', 'pkey', '-in', key, '-pubout', '-outform', 'DER'])
+                public = base64.b64encode(der).decode('ascii')
+                approval = sign(self.keys / 'release-root.key', f'egovframe-batch-release-v1\n{ca}\n{digest}\n{public}\n')
+                self.releases[ca] = digest, public, approval
+            _, public, approval = self.releases[ca]
+            live = sign(key, f'egovframe-batch-live-v1\n{ca}\n{nonce}\n{digest}\n')
+            return public, approval, live
+
+
 class Lists(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -34,14 +69,19 @@ class Lists(http.server.BaseHTTPRequestHandler):
             return saved.read_text()
         ca = Path(self.path).stem
         message = f'egovframe-batch-crl-v1\n{ca}\n{nonce}\n{hashlib.sha256(data).hexdigest()}\n'
-        with tempfile.NamedTemporaryFile() as payload:
-            payload.write(message.encode('ascii'))
-            payload.flush()
-            signature = subprocess.check_output(['openssl', 'pkeyutl', '-sign', '-rawin', '-inkey',
-                                                 self.server.ledger_key, '-in', payload.name])
-        proof = base64.b64encode(signature).decode('ascii')
+        proof = sign(self.server.ledger_key, message)
         saved.write_text(proof)
         return proof
+
+    def release(self, path, nonce):
+        ca = Path(self.path).stem
+        headers = self.server.publisher.attest(ca, path.name, nonce)
+        saved = path.with_suffix('.ticket')
+        if path.with_suffix('.retired').exists():
+            return saved.read_text().splitlines()
+        if path.with_suffix('.save').exists():
+            saved.write_text('\n'.join(headers))
+        return headers
 
     def do_GET(self):
         if any(header in self.headers for header in ('Authorization', 'Cookie', 'Proxy-Authorization')):
@@ -64,6 +104,7 @@ class Lists(http.server.BaseHTTPRequestHandler):
             return
         path = self.server.paths[url]
         proof = None
+        release = None
         if url.startswith('https://ledger.batch.test/'):
             nonce = self.headers.get('Batch-CRL-Nonce', '')
             if not re.fullmatch('[a-f0-9]{64}', nonce):
@@ -71,11 +112,19 @@ class Lists(http.server.BaseHTTPRequestHandler):
                 return
             if not path.with_suffix('.unsigned').exists():
                 proof = self.proof(path, nonce, data)
+            if not path.with_suffix('.offline').exists():
+                release = self.release(path, nonce)
             if path.with_suffix('.substitute').exists():
                 data = path.with_suffix('.substitute').read_bytes()
         self.send_response(200)
         if proof:
             self.send_header('Batch-CRL-Proof', proof)
+        if release:
+            public, approval, live = release
+            self.send_header('Batch-CRL-Release-Key', public)
+            self.send_header('Batch-CRL-Release-Proof', approval)
+            if not path.with_suffix('.no-live').exists():
+                self.send_header('Batch-CRL-Live-Proof', live)
         if path.with_suffix('.aged').exists():
             self.send_header('Age', '60')
         self.send_header('Content-Type', 'application/pkix-crl')
@@ -100,6 +149,7 @@ def serve(keys, live, command):
             if url.startswith('http://'):
                 server.paths['https://' + url[7:]] = live.parent / 'authority' / path.name
         server.ledger_key = keys / 'ledger.key'
+        server.publisher = Publisher(keys, live.parent / 'active')
         for name in ('issuer', 'foreign', 'bridge', 'root'):
             ca = hashlib.sha256((live.parent / (name + '.cer')).read_bytes()).hexdigest()
             server.paths['https://ledger.batch.test/latest/' + ca + '.crl'] = live.parent / 'ledger' / (name + '.crl')

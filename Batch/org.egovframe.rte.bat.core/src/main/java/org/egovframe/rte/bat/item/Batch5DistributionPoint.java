@@ -201,7 +201,7 @@ final class Batch5DistributionPoint {
         return download(uri, null).body();
     }
 
-    record Response(byte[] body, String proof) { }
+    record Response(byte[] body, String proof, String releaseKey, String releaseProof, String liveProof) { }
 
     static Response download(URI uri, String nonce) throws IOException {
         var connection = ConnectionConfig.custom().setConnectTimeout(Timeout.ofSeconds(3))
@@ -228,9 +228,17 @@ final class Batch5DistributionPoint {
                         var age = response.getHeader("Age");
                         checkAge(age == null ? null : age.getValue());
                     }
-                    var proof = nonce == null ? null : response.getHeader("Batch-CRL-Proof");
-                    return new Response(Batch5Revocation.read(response.getEntity().getContent()),
-                            proof == null ? null : proof.getValue());
+                    byte[] body = Batch5Revocation.read(response.getEntity().getContent());
+                    if (nonce == null) {
+                        return new Response(body, null, null, null, null);
+                    }
+                    var proof = response.getHeader("Batch-CRL-Proof");
+                    var key = response.getHeader("Batch-CRL-Release-Key");
+                    var release = response.getHeader("Batch-CRL-Release-Proof");
+                    var live = response.getHeader("Batch-CRL-Live-Proof");
+                    return new Response(body, proof == null ? null : proof.getValue(),
+                            key == null ? null : key.getValue(), release == null ? null : release.getValue(),
+                            live == null ? null : live.getValue());
                 } catch (IOException | SecurityException invalid) {
                     // 크기 초과 등의 실패 후 나머지 본문을 끝까지 읽지 않습니다.
                     get.cancel();

@@ -161,12 +161,18 @@ mkdir "$target/ledger"
 cp "$target/live/"{issuer,foreign,bridge,root}.crl "$target/ledger/"
 openssl genpkey -algorithm Ed25519 -out "$keys/ledger.key"
 ledger_key=$(openssl pkey -in "$keys/ledger.key" -pubout -outform DER | openssl base64 -A)
+# 발행 승인 상태는 원장과 분리합니다. 원장이 과거 버전에 새 서명을 붙여도 이 상태는 바뀌지 않습니다.
+mkdir "$target/active"
+cp "$target/ledger/"*.crl "$target/active/"
+openssl genpkey -algorithm Ed25519 -out "$keys/release-root.key"
+release_root=$(openssl pkey -in "$keys/release-root.key" -pubout -outform DER | openssl base64 -A)
 chmod a-w "$customer"
 shasum -a 256 "$customer" > "$keys/original.sha"
 mvn -B -ntp -f baseline/pom.xml surefire:test
 python3 crl_fixture.py "$keys" "$target/live" mvn -B -ntp -V -fae -f ../pom.xml -Dboot.version="$1" \
     -Degovframe.batch5.trusted-signers="$trusted" \
     -Degovframe.batch5.crl-ledger=https://ledger.batch.test/latest/ -Degovframe.batch5.crl-ledger-key="$ledger_key" \
+    -Degovframe.batch5.crl-release-root="$release_root" \
     -Degovframe.batch5.crl-issuer="$target/issuer.cer" -Degovframe.batch5.crl-issuer.partner="$target/foreign.cer" \
     -Degovframe.batch5.crl-issuer.bridge="$target/bridge.cer" -Degovframe.batch5.crl-issuer.root="$target/root.cer" \
     -Dspring.framework.version="$framework" -Dspring.batch.version="$batch" \

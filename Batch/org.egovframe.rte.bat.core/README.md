@@ -152,9 +152,11 @@ bash Batch/spring7/verify.sh 4.2.1
 ```sh
 pins=$(shasum -a 256 approved.der partner.der | cut -d ' ' -f 1 | paste -sd, -)
 ledger_key=$(openssl pkey -pubin -in ledger-public.pem -outform DER | openssl base64 -A)
+release_root=$(openssl pkey -pubin -in release-root.pem -outform DER | openssl base64 -A)
 java -Degovframe.batch5.trusted-signers="$pins" \
      -Degovframe.batch5.crl-ledger=https://ledger.example.org/latest/ \
      -Degovframe.batch5.crl-ledger-key="$ledger_key" \
+     -Degovframe.batch5.crl-release-root="$release_root" \
      -Degovframe.batch5.crl-issuer=/etc/batch/issuer.cer \
      -Degovframe.batch5.crl-issuer.partner=/etc/batch/partner.cer \
      -Degovframe.batch5.crl-issuer.bridge=/etc/batch/bridge.cer \
@@ -168,7 +170,8 @@ java -Degovframe.batch5.trusted-signers="$pins" \
 - **이력 유무와 관계없이 승인 전에 매번 다른 호스트의 전체 CRL이 필요합니다.** 인증서에 다른 호스트의 배포 지점이 있으면 HTTPS(443)로 자동 대조합니다. 대조처가 HTTP로 표기된 경우 같은 호스트·경로의 HTTPS를 사용합니다. 서로 다른 호스트라도 같은 원본을 복제할 수 있으므로 운영 주체와 갱신 경로도 확인하세요.
 - 배포 지점이 한 곳뿐이거나 독립적인 미러를 지정하려면 `-Degovframe.batch5.crl-witness=https://audit.example.org/issuer.crl` 또는 `-Degovframe.batch5.crl-witness.partner=https://audit.example.org/partner.crl`처럼 해당 CA의 대조처를 지정하세요. 이 주소는 발급처와 호스트가 달라야 합니다. 명시한 대조처에 장애가 발생해도 다른 주소로 우회하지 않습니다.
 - **두 곳에서 같은 구버전을 반환해도 승인하지 않도록 별도의 발행 원장이 필수입니다.** 새 실행 전에 매번 발행 원장의 확정본과 두 배포처의 서명 대상 내용을 대조합니다. 세 곳 모두 같은 CA의 서명·유효기간 검사를 통과해야 합니다. 불일치나 확인 실패 시 기존 성공 결과로 진행하지 않습니다. 배포가 끝나고 세 목록이 일치한 뒤 재시작하세요.
-- 원장에는 **배포 전에** 모든 CA의 전체 DER CRL을 확정하고 최신 확정본만 조회할 수 있게 하세요. 두 배포처를 읽어 복제하는 미러는 원장으로 쓸 수 없습니다. 운영자가 별도 경로로 승인한 전용 Ed25519 공개 키(`ledger-public.pem`)를 사용하세요. 원장이 과거 상태로 복구돼 옛 목록을 새로 증명하고 실행기에도 최신 이력이 없다면 이를 구별할 수 없습니다. 원장의 복구·발행 절차에서도 버전 후퇴를 금지하세요.
+- 원장에는 **배포 전에** 모든 CA의 전체 DER CRL을 확정하고 최신 확정본만 조회할 수 있게 하세요. 두 배포처를 읽어 복제하는 미러는 원장으로 쓸 수 없습니다. 원장 공개 키(`ledger-public.pem`)와 별개로 발행 승인 공개 키(`release-root.pem`)를 신뢰할 수 있는 경로로 등록하세요.
+- **원장이 구버전을 새로 증명해도 발행본 전용 키의 응답이 없으면 차단합니다.** 발행 시스템은 CA별로 현재 발행본의 전용 키 하나만 사용할 수 있어야 합니다. 운영자가 원장과 독립적으로 키 폐기와 복원 방지를 보장할 수 없으면 적용하지 마세요.
 - 내부 DNS 이름, 사설 IPv4(RFC 1918), IPv6 ULA도 자동 조회합니다. 지문과 CA를 승인할 때 배포 지점도 함께 검토하세요. 사용자 정보·프래그먼트·루프백·링크 로컬·멀티캐스트·리디렉션은 허용하지 않습니다. 직접 연결 시 실제 접속에 쓰이는 DNS 응답을 검사합니다. 운영 프록시를 쓰면 프록시에서도 목적지 접근을 통제하세요.
 - HTTP에서도 발급기관이 서명한 유효한 전체 DER 폐기 목록(CRL)만 허용합니다. 발급기관 이름과 서명 키별로 마지막으로 확인한 발행 기준을 저장합니다. 폐기로 재시작을 거부한 경우에도 기준을 갱신합니다. JVM을 다시 시작하거나 조회 주소·파일·설정 이름을 바꿔도 이미 확인한 버전보다 과거인 목록은 거부합니다.
 - 같은 최신 목록은 다시 쓸 수 있습니다. 내용이 바뀌면 발급 시각(`thisUpdate`)이 이전보다 빨라서는 안 됩니다. 기존 목록에 CRL 번호가 있으면 번호가 반드시 증가해야 하고, 없으면 발급 시각이 반드시 증가해야 합니다. 같은 발급기관의 배포 지점들이 서로 다른 버전을 반환해도 거부합니다.
@@ -186,11 +189,17 @@ java -Degovframe.batch5.trusted-signers="$pins" \
 
 ### 발행 원장 연동 규격
 
-일반 CRL 배포 서버와 다른 **별도 연동 규격**입니다. 원장 주소와 공개 키는 모든 CA에 공통이며, 미설정 시 서명 JAR의 실행을 거부합니다. `crl-ledger`는 두 배포처와 다른 호스트의 HTTPS(443) 기본 주소로, 쿼리 없이 `/`로 끝나야 합니다. `crl-ledger-key`는 Ed25519 공개 키의 DER SubjectPublicKeyInfo를 표준 Base64로 인코딩한 값입니다.
+일반 CRL 배포 서버와 다른 **별도 연동 규격**입니다. 원장 주소와 두 공개 키는 모든 CA에 공통이며, 미설정 시 서명 JAR의 실행을 거부합니다. `crl-ledger`는 두 배포처와 다른 호스트의 HTTPS(443) 기본 주소로, 쿼리 없이 `/`로 끝나야 합니다. `crl-ledger-key`와 `crl-release-root`는 서로 다른 Ed25519 공개 키의 DER SubjectPublicKeyInfo를 표준 Base64로 인코딩한 값입니다.
 
 1. 실행기는 기본 주소 아래 `<ca>.crl`을 GET으로 요청합니다. `ca`는 발급기관 인증서 DER의 SHA-256입니다. `Batch-CRL-Nonce`에 매번 다른 32바이트 난수를 넣습니다. 해시와 난수는 모두 소문자 16진수 64자입니다.
 2. 원장은 요청한 CA의 최신 확정본을 일관되게 읽어 HTTP 200 본문으로 전체 DER CRL을 반환합니다. 최신 상태를 확인할 수 없으면 성공 응답을 보내지 마세요. 캐시와 리디렉션은 사용하지 마세요.
 3. 원장 전용 키로 `egovframe-batch-crl-v1\n<ca>\n<nonce>\n<본문 SHA-256>\n`의 ASCII 바이트에 Ed25519 서명을 생성하세요. `\n`은 LF 한 바이트이며 마지막 LF도 포함합니다. 서명을 표준 Base64로 인코딩해 `Batch-CRL-Proof` 응답 헤더 하나로 반환하세요. 원장 개인 키는 실행기에 배포하지 마세요.
+4. 원장은 아래 세 헤더도 각각 하나씩 전달해야 합니다. 발행 승인은 발행 시 한 번, 활성 증명은 요청마다 독립 발행 시스템에서 생성하세요. 원장이 임의로 지정한 목록이나 해시에 서명하지 마세요. 키와 서명 인코딩, LF 규칙은 위와 같습니다.
+   - `Batch-CRL-Release-Key`: 해당 CA의 이번 CRL만을 위해 새로 생성한 Ed25519 공개 키입니다.
+   - `Batch-CRL-Release-Proof`: 발행 승인 키로 `egovframe-batch-release-v1\n<ca>\n<본문 SHA-256>\n<Batch-CRL-Release-Key 값>\n`에 서명한 값입니다.
+   - `Batch-CRL-Live-Proof`: 현재 발행본 전용 키로 `egovframe-batch-live-v1\n<ca>\n<nonce>\n<본문 SHA-256>\n`에 서명한 값입니다.
+
+**키 교체 조건:** 새 발행본을 확정하기 전에 기존 전용 키를 모든 서명기에서 되살릴 수 없게 폐기하세요. 예를 들어 내보내기가 금지된 HSM 키를 사용하고 백업 복원이나 복제 노드에서도 재사용을 차단하세요. 교체 중에는 응답을 중단하세요. 이전 CRL에 새 키를 재승인하지 마세요. 발행 승인 키와 전용 키를 원장이나 실행기에 두지 마세요. 이전 전용 키를 계속 쓸 수 있거나 승인 시스템이 과거 목록을 재승인하고 더 최신인 이력도 없다면 실행기가 그 사실을 판별할 수 없습니다.
 
 ## 최소 설정 예시
 

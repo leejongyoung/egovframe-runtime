@@ -218,6 +218,14 @@ class Batch6Test {
                     default -> name + "-revoked";
                 };
                 String reason = name.equals("bridge") || name.equals("root") ? "폐기된 중간 인증기관" : "폐기된 인증서";
+                // 두 배포처와 원장이 모두 구버전이고 원장만 이번 요청에 새 서명을 붙인 경우입니다.
+                Batch5BinaryTest.activate(name, revoked);
+                assertThatThrownBy(() -> policy.run(job, params)).isInstanceOf(SecurityException.class)
+                        .hasMessageContaining("발행 승인 증명이 없거나 원장 CRL과 일치하지 않습니다");
+                assertThat(repository.getLastJobExecution("receipts", params).getId()).isEqualTo(failed.getId());
+                assertThat(repository.getLastStepExecution(failed.getJobInstance(), "export").getExecutionContext()
+                        .getInt("receipts.sequence")).isEqualTo(2);
+                assertThat(Files.readString(output)).isEqualTo(before);
                 // 양쪽의 서명·유효기간·내용이 모두 정상이지만 발행 원장이 이미 폐기를 확정한 경우입니다.
                 Batch5BinaryTest.commitList(name, revoked);
                 assertThatThrownBy(() -> policy.run(job, params)).isInstanceOf(SecurityException.class)
