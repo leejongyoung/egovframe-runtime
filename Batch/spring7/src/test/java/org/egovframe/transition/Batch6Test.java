@@ -38,6 +38,7 @@ import org.egovframe.rte.bat.core.item.file.mapping.EgovByteLineMapper;
 import org.egovframe.rte.bat.core.item.file.mapping.EgovDefaultLineMapper;
 import org.egovframe.rte.bat.core.item.file.mapping.EgovObjectMapper;
 import org.egovframe.rte.bat.core.item.file.transform.EgovDelimitedLineTokenizer;
+import org.egovframe.rte.bat.core.item.file.transform.EgovEscapableDelimitedLineTokenizer;
 import org.egovframe.rte.bat.core.item.file.transform.EgovLineTokenizer;
 import org.egovframe.rte.bat.core.launch.support.EgovBatchRunner;
 import org.egovframe.rte.bat.core.operation.EgovBatchSummaryListener;
@@ -582,6 +583,35 @@ class Batch6Test {
         assertThat(labels).containsExactly("서울, 중구", "부산", "대전");
         assertThat(jdbc.queryForList("select item from deliveries where day_id=14 order by item", Integer.class))
                 .containsExactly(1, 2, 3);
+    }
+
+    @Test
+    void restartImportWithDotInDelimiter() throws Exception {
+        var labels = new java.util.ArrayList<String>();
+        var interrupted = new AtomicBoolean();
+        Supplier<Job> sales = () -> {
+            var tokenizer = new EgovEscapableDelimitedLineTokenizer("|.");
+            var reader = new FlatFileItemReader<>(new ByteArrayResource("1|.A|1\n2|.B|2\n3|.C|3\n".getBytes(StandardCharsets.UTF_8)),
+                    (line, number) -> tokenizer.tokenize(line));
+            reader.setName("dotSales");
+            var step = new StepBuilder("dotSales", repository).<List<String>, List<String>>chunk(1).transactionManager(transactions)
+                    .reader(reader).writer(chunk -> {
+                        for (var row : chunk) {
+                            assertThat(row).hasSize(2);
+                            jdbc.update("insert into deliveries values (21, ?)", Integer.valueOf(row.get(0)));
+                            if (row.get(0).equals("2") && interrupted.compareAndSet(false, true)) {
+                                throw new IllegalStateException("두 번째 행 커밋 전 실패");
+                            }
+                            labels.add(row.get(1));
+                        }
+                    }).build();
+            return new JobBuilder("dotSales", repository).start(step).build();
+        };
+        assertThat(policy.run(sales.get(), parameters(21)).getStatus()).isEqualTo(BatchStatus.FAILED);
+        assertThat(labels).containsExactly("A|1");
+        assertThat(policy.run(sales.get(), parameters(21)).getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(labels).containsExactly("A|1", "B|2", "C|3");
+        assertThat(jdbc.queryForList("select item from deliveries where day_id=21 order by item", Integer.class)).containsExactly(1, 2, 3);
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
