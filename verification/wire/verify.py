@@ -1,8 +1,8 @@
-"""Boot 3.5와 Boot 4 앱이 함께 떠 있을 때의 메시지 JSON과 두 앱의 OpenAPI 문서를 비교합니다.
+"""Boot 3.5와 Boot 4 앱이 함께 떠 있을 때의 메시지 JSON과 두 앱의 OpenAPI 문서·오류 응답을 비교합니다.
 
 앱 소스는 수정하지 않고 공식 main과 포크의 전환 커밋을 각각 컴파일합니다.
 컴파일은 항상 JAVA17_HOME으로 하고, 비교 프로그램만 현재 JAVA_HOME으로 실행합니다.
-OpenAPI 차이를 의도적으로 갱신할 때만 --record를 사용합니다.
+차이를 의도적으로 갱신할 때만 --record를 사용합니다.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -78,6 +78,19 @@ def same_instant(document):
     return json.loads(re.sub(r'(T[\d:.]+)\+00:00"', r'\1Z"', document))
 
 
+def error_responses(file):
+    """요청마다 (상태 코드, 형식, 본문)을 읽습니다. 매번 달라지는 시각과 요청 ID는 비교하지 않습니다."""
+    responses = {}
+    for line in file.read_text().splitlines():
+        case, status, media, body = line.split('\t')
+        body = same_instant(body) if body else None
+        for key in ('timestamp', 'requestId'):
+            if isinstance(body, dict) and key in body:
+                body[key] = type(body[key]).__name__
+        responses[case] = [int(status), media, body]
+    return responses
+
+
 def main(boot, record):
     java = Path(os.environ['JAVA_HOME']) / 'bin/java'
     home17 = os.environ['JAVA17_HOME']
@@ -110,6 +123,7 @@ def main(boot, record):
             tools = work / f'tools-{name}.{generation}'
             sources = [HERE / 'Wire.java'] if any(name in (m[0], m[2]) for m in MESSAGES.values()) else []
             sources += [HERE / 'ApiDocs.java'] if MODULES[name][2] else []
+            sources.append(HERE / 'ErrorDocs.java')
             run(f'{home17}/bin/javac', '-proc:none', '-nowarn', '-d', tools, '-cp', path, *sources)
             return item, (path.split(os.pathsep)[0], f'{tools}{os.pathsep}{path}')
 
@@ -155,17 +169,29 @@ def main(boot, record):
                 documents.append(document)
             api[name] = {'paths': len(documents[0]['paths']), 'changes': list(difference(*documents))}
 
+        errors = {}
+        for name, (_, _, web) in MODULES.items():
+            responses = []
+            for generation in (3, 4):
+                target = work / f'{name}.{generation}.errors'
+                execute(name, generation, 'ErrorDocs', apps[name, generation][0], web or 'servlet', target)
+                responses.append(error_responses(target))
+            if 404 not in {status for status, _, _ in responses[0].values()}:
+                raise RuntimeError(f'{name}: error responses were not recorded')
+            errors[name] = {'cases': len(responses[0]), 'changes': list(difference(*responses))}
+
     expected = HERE / 'expected.json'
-    text = json.dumps(api, ensure_ascii=False, indent=2, sort_keys=True) + '\n'
+    text = json.dumps({'errors': errors, 'openapi': api}, ensure_ascii=False, indent=2, sort_keys=True) + '\n'
     if record:
         expected.write_text(text)
     elif text != expected.read_text():
         (HERE / 'actual.json').write_text(text)
-        failures.append('OpenAPI 차이가 기록과 다릅니다. actual.json과 expected.json을 비교하세요.')
+        failures.append('OpenAPI나 오류 응답의 차이가 기록과 다릅니다. actual.json과 expected.json을 비교하세요.')
     if failures:
         raise SystemExit('\n'.join(failures))
     print(f'Boot 3.5 ↔ {boot}: messages {len(MESSAGES)}, OpenAPI documents {len(api)}, paths '
-          f"{sum(a['paths'] for a in api.values())}, changes {sum(len(a['changes']) for a in api.values())}")
+          f"{sum(a['paths'] for a in api.values())}, changes {sum(len(a['changes']) for a in api.values())}, error cases "
+          f"{sum(e['cases'] for e in errors.values())}, changes {sum(len(e['changes']) for e in errors.values())}")
 
 
 if __name__ == '__main__':

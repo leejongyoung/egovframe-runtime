@@ -1,48 +1,98 @@
 {
-  "EgovSearch": {
-    "changes": [],
-    "paths": 6
+  "errors": {
+    "EgovBoard": {
+      "cases": 42,
+      "changes": []
+    },
+    "EgovSearch": {
+      "cases": 2,
+      "changes": []
+    },
+    "board": {
+      "cases": 69,
+      "changes": []
+    },
+    "device-api": {
+      "cases": 5,
+      "changes": []
+    },
+    "portal": {
+      "cases": 116,
+      "changes": []
+    },
+    "reserve-check": {
+      "cases": 18,
+      "changes": [
+        "changed /PUT /api/v1/reserves/cancel/{reserveId} wrong-structure [500, \"application/json\", {\"timestamp\": \"str\", \"message\": \"ERROR\", \"status\": 500, \"code\": \"E999\", \"errors\": []}] -> [400, \"application/json\", {\"code\": \"E001\", \"errors\": [], \"message\": \"ERROR\", \"status\": 400, \"timestamp\": \"str\"}]"
+      ]
+    },
+    "reserve-item": {
+      "cases": 35,
+      "changes": []
+    },
+    "reserve-request": {
+      "cases": 10,
+      "changes": []
+    },
+    "stream-pub": {
+      "cases": 1,
+      "changes": []
+    },
+    "stream-sub": {
+      "cases": 2,
+      "changes": []
+    },
+    "user": {
+      "cases": 66,
+      "changes": []
+    }
   },
-  "board": {
-    "changes": [
-      "added /components/schemas/PostsListResponseDto/properties/newDisplayDayCount {\"format\": \"int32\", \"type\": \"integer\", \"writeOnly\": true}"
-    ],
-    "paths": 22
-  },
-  "device-api": {
-    "changes": [
-      "changed /components/schemas/SseEmitter/properties/timeout/type [\"integer\", \"null\"] -> \"integer\""
-    ],
-    "paths": 71
-  },
-  "portal": {
-    "changes": [
-      "added /components/schemas/AttachmentTempSaveRequestDto/properties/isDelete {\"type\": \"boolean\"}"
-    ],
-    "paths": 58
-  },
-  "reserve-check": {
-    "changes": [],
-    "paths": 7
-  },
-  "reserve-item": {
-    "changes": [],
-    "paths": 12
-  },
-  "reserve-request": {
-    "changes": [],
-    "paths": 4
-  },
-  "stream-pub": {
-    "changes": [],
-    "paths": 3
-  },
-  "stream-sub": {
-    "changes": [],
-    "paths": 1
-  },
-  "user": {
-    "changes": [],
-    "paths": 23
+  "openapi": {
+    "EgovSearch": {
+      "changes": [],
+      "paths": 6
+    },
+    "board": {
+      "changes": [
+        "added /components/schemas/PostsListResponseDto/properties/newDisplayDayCount {\"format\": \"int32\", \"type\": \"integer\", \"writeOnly\": true}"
+      ],
+      "paths": 22
+    },
+    "device-api": {
+      "changes": [
+        "changed /components/schemas/SseEmitter/properties/timeout/type [\"integer\", \"null\"] -> \"integer\""
+      ],
+      "paths": 71
+    },
+    "portal": {
+      "changes": [
+        "added /components/schemas/AttachmentTempSaveRequestDto/properties/isDelete {\"type\": \"boolean\"}"
+      ],
+      "paths": 58
+    },
+    "reserve-check": {
+      "changes": [],
+      "paths": 7
+    },
+    "reserve-item": {
+      "changes": [],
+      "paths": 12
+    },
+    "reserve-request": {
+      "changes": [],
+      "paths": 4
+    },
+    "stream-pub": {
+      "changes": [],
+      "paths": 3
+    },
+    "stream-sub": {
+      "changes": [],
+      "paths": 1
+    },
+    "user": {
+      "changes": [],
+      "paths": 23
+    }
   }
 }

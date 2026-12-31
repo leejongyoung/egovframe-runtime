@@ -1,4 +1,4 @@
-name: Boot 3 and 4 message and OpenAPI contracts
+name: Boot 3 and 4 message, OpenAPI and error contracts
 on:
   push:
     branches: [test/spring7-dto-contracts]

@@ -23,7 +23,7 @@ public class ApiDocs {
         for (var urls = ApiDocs.class.getClassLoader().getResources("META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports"); urls.hasMoreElements(); )
             try (var in = urls.nextElement().openStream()) {
                 for (String line : new String(in.readAllBytes()).split("\\R")) {
-                    String n = line.split("#")[0].trim(), s = n.substring(n.lastIndexOf('.') + 1);
+                    String n = line.replaceFirst("#.*", "").trim(), s = n.substring(n.lastIndexOf('.') + 1);
                     if (!n.isEmpty() && !n.startsWith("org.springdoc") && !(n.startsWith("org.springframework.boot")
                             && s.matches("(WebMvc|DispatcherServlet|HttpEncoding|Multipart|ServletWebServerFactory|TomcatServletWebServer|WebFlux|HttpHandler|ReactiveWebServerFactory|NettyReactiveWebServer|TomcatReactiveWebServer|Jackson|HttpMessageConverters|Codecs|PropertyPlaceholder|ErrorMvc|ErrorWebFlux)AutoConfiguration"))) excluded.add(n);
                 }
