@@ -147,6 +147,8 @@ jobs:
             verification/jakarta-ee11/target/quorum.json
             verification/jakarta-ee11/target/hosts.json
             verification/jakarta-ee11/target/pooled.json
+            verification/jakarta-ee11/target/jta-log.json
+            verification/jakarta-ee11/target/outage.json
             verification/jakarta-ee11/target/disaster.json
             verification/jakarta-ee11/target/vault/
             verification/jakarta-ee11/target/*.log

@@ -4,6 +4,7 @@ import com.arjuna.ats.arjuna.common.CoreEnvironmentBean;
 import com.arjuna.ats.arjuna.common.ObjectStoreEnvironmentBean;
 import com.arjuna.ats.arjuna.common.RecoveryEnvironmentBean;
 import com.arjuna.ats.arjuna.recovery.RecoveryManager;
+import com.arjuna.ats.internal.arjuna.objectstore.jdbc.JDBCStore;
 import com.arjuna.ats.internal.arjuna.recovery.AtomicActionRecoveryModule;
 import com.arjuna.ats.internal.jta.recovery.arjunacore.JTANodeNameXAResourceOrphanFilter;
 import com.arjuna.ats.internal.jta.recovery.arjunacore.JTATransactionLogXAResourceOrphanFilter;
@@ -12,9 +13,9 @@ import com.arjuna.ats.jta.common.JTAEnvironmentBean;
 import com.arjuna.ats.jta.common.jtaPropertyManager;
 import com.arjuna.ats.jta.recovery.XAResourceRecoveryHelper;
 import com.arjuna.common.internal.util.propertyservice.BeanPopulator;
-import com.mysql.cj.jdbc.MysqlXADataSource;
 import com.zaxxer.hikari.HikariDataSource;
 import io.agroal.api.AgroalDataSource;
+import io.agroal.api.configuration.AgroalConnectionPoolConfiguration.ConnectionValidator;
 import io.agroal.api.configuration.supplier.AgroalDataSourceConfigurationSupplier;
 import io.agroal.api.security.NamePrincipal;
 import io.agroal.api.security.SimplePassword;
@@ -26,8 +27,6 @@ import org.egovframe.rte.psl.data.jpa.crud.Employee;
 import org.egovframe.rte.psl.data.jpa.crud.EmployeeRepository;
 import org.jboss.tm.XAResourceRecovery;
 import org.jboss.tm.XAResourceRecoveryRegistry;
-import org.mariadb.jdbc.MariaDbDataSource;
-import org.postgresql.xa.PGXADataSource;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.data.domain.AuditorAware;
@@ -44,11 +43,7 @@ import org.springframework.transaction.jta.JtaTransactionManager;
 import tools.jackson.databind.json.JsonMapper;
 
 import javax.sql.DataSource;
-import javax.sql.XAConnection;
-import javax.sql.XADataSource;
 import javax.transaction.xa.XAResource;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
@@ -67,13 +62,10 @@ import java.util.function.ToIntFunction;
 
 /** Real pools and a real coordinator around the fork's repository. The runner owns every database and kill. */
 public final class PooledJta {
-    private static final int POOL = 3;
+    static final int POOL = 3;
     private static final int THREADS = 8;
     private static final int TRANSFERS = 24;
     private static final String NODE = "jakarta5";
-
-    private static volatile String hold;
-    private static Path marker;
 
     static final class Refused extends RuntimeException {
     }
@@ -113,6 +105,12 @@ public final class PooledJta {
             }
         }
 
+        /** Rows only, so a branch left in doubt cannot block the next transfer. */
+        @Transactional
+        public void add(String name) {
+            repositories.values().forEach(employees -> employees.saveAndFlush(new Employee(name, "풀")));
+        }
+
         public int sessionCount(Database database) {
             return sessions.get(database).size();
         }
@@ -127,54 +125,26 @@ public final class PooledJta {
     }
 
     /** Stops the coordinator at an exact two-phase boundary until the runner sends SIGKILL. */
-    public static final class HoldingPostgres extends PGXADataSource {
-        @Override
-        public XAConnection getXAConnection(String user, String password) throws SQLException {
-            XAConnection connection = super.getXAConnection(user, password);
-            XAResource actual = connection.getXAResource();
-            XAResource guarded = proxy(XAResource.class, actual, null);
-            return proxy(XAConnection.class, connection, guarded);
-        }
-
-        private static <T> T proxy(Class<T> type, Object target, XAResource resource) {
-            return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (self, method, args) -> {
-                if (resource != null && method.getName().equals("getXAResource")) {
-                    return resource;
-                }
-                if (method.getName().equals("commit")) {
-                    pause("commit");
-                }
-                try {
-                    Object result = method.invoke(target, args);
-                    if (method.getName().equals("prepare")) {
-                        pause("prepare");
-                    }
-                    return result;
-                } catch (InvocationTargetException error) {
-                    throw error.getCause();
-                }
-            }));
-        }
-
-        private static void pause(String phase) throws Exception {
-            if (phase.equals(hold)) {
-                Files.writeString(marker, phase);
+    private static void holdUntilKilled(String mode, Path marker) {
+        GatedXa.hook = (database, point) -> {
+            if (database == Database.POSTGRESQL && point.equals(mode.equals("prepare") ? "prepared" : "commit")) {
+                Files.writeString(marker, mode);
                 Thread.sleep(Duration.ofMinutes(5).toMillis());
                 throw new IllegalStateException("The runner did not kill the coordinator");
             }
-        }
+        };
     }
 
-    private static String url(Database database) {
+    static String url(Database database) {
         return "jdbc:" + database.name().toLowerCase() + "://127.0.0.1:"
                 + Integer.parseInt(System.getenv("JAKARTA_" + database + "_PORT")) + "/jakarta_probe";
     }
 
-    private static String password(Database database) {
+    static String password(Database database) {
         return System.getenv("JAKARTA_" + database + "_PASSWORD");
     }
 
-    private static AnnotationConfigApplicationContext open(Map<Database, ? extends DataSource> sources, boolean jta) {
+    static AnnotationConfigApplicationContext open(Map<Database, ? extends DataSource> sources, boolean jta) {
         var context = new AnnotationConfigApplicationContext();
         context.register(Config.class);
         context.registerBean(AuditorAware.class, () -> () -> Optional.of("POOL"));
@@ -282,17 +252,29 @@ public final class PooledJta {
         return report;
     }
 
-    private static void configure(Path store) {
+    /** Transaction logs go to files, or to a table when a data source is given. */
+    static void configure(Path store, DataSource logs, Class<? extends JDBCStore> type) {
         try {
             BeanPopulator.getDefaultInstance(CoreEnvironmentBean.class).setNodeIdentifier(NODE);
         } catch (Exception error) {
             throw new IllegalStateException(error);
         }
-        BeanPopulator.getDefaultInstance(ObjectStoreEnvironmentBean.class).setObjectStoreDir(store.toString());
+        var stores = new ArrayList<>(List.of(BeanPopulator.getDefaultInstance(ObjectStoreEnvironmentBean.class)));
         for (String name : List.of("communicationStore", "stateStore")) {
-            BeanPopulator.getNamedInstance(ObjectStoreEnvironmentBean.class, name).setObjectStoreDir(store.toString());
+            stores.add(BeanPopulator.getNamedInstance(ObjectStoreEnvironmentBean.class, name));
+        }
+        for (var bean : stores) {
+            bean.setObjectStoreDir(store.toString());
+            if (logs != null) {
+                bean.setObjectStoreType(type.getName());
+                bean.setJdbcDataSource(logs);
+                bean.setCreateTable(true);
+                bean.setDropTable(false);
+            }
         }
         var recovery = BeanPopulator.getDefaultInstance(RecoveryEnvironmentBean.class);
+        // The pause between the two passes of one scan; nothing else is running while these drills recover.
+        recovery.setRecoveryBackoffPeriod(1);
         recovery.setRecoveryModuleClassNames(List.of(
                 AtomicActionRecoveryModule.class.getName(), XARecoveryModule.class.getName()));
         recovery.setExpiryScannerClassNames(List.of());
@@ -306,7 +288,7 @@ public final class PooledJta {
     }
 
     /** Agroal hands over the pool's own recovery connection; Narayana asks for it on every scan. */
-    private static final class Registry implements XAResourceRecoveryRegistry {
+    static final class Registry implements XAResourceRecoveryRegistry {
         private final Map<XAResourceRecovery, XAResourceRecoveryHelper> helpers = new ConcurrentHashMap<>();
 
         @Override
@@ -332,27 +314,27 @@ public final class PooledJta {
         }
     }
 
-    private static AgroalDataSource pool(Database database, Registry registry) throws SQLException {
-        Class<? extends XADataSource> driver = switch (database) {
-            case POSTGRESQL -> HoldingPostgres.class;
-            case MYSQL -> MysqlXADataSource.class;
-            case MARIADB -> MariaDbDataSource.class;
-        };
+    static AgroalDataSource pool(Database database, String url, Duration wait, boolean validate, Registry registry)
+            throws SQLException {
         var user = new NamePrincipal("probe");
         var credential = new SimplePassword(password(database));
         var integration = new NarayanaTransactionIntegration(com.arjuna.ats.jta.TransactionManager.transactionManager(),
                 jtaPropertyManager.getJTAEnvironmentBean().getTransactionSynchronizationRegistry(),
                 database.name(), false, registry);
         return AgroalDataSource.from(new AgroalDataSourceConfigurationSupplier().metricsEnabled()
-                .connectionPoolConfiguration(pool -> pool.maxSize(POOL).acquisitionTimeout(Duration.ofSeconds(30))
+                .connectionPoolConfiguration(pool -> pool.maxSize(POOL).acquisitionTimeout(wait)
+                        .validateOnBorrow(validate).connectionValidator(validate
+                                ? ConnectionValidator.defaultValidatorWithTimeout(2)
+                                : ConnectionValidator.emptyValidator())
                         .transactionIntegration(integration)
-                        .connectionFactoryConfiguration(factory -> factory.connectionProviderClass(driver)
-                                .jdbcUrl(url(database)).principal(user).credential(credential)
+                        .connectionFactoryConfiguration(factory -> factory
+                                .connectionProviderClass(GatedXa.driver(database))
+                                .jdbcUrl(url).principal(user).credential(credential)
                                 .recoveryPrincipal(user).recoveryCredential(credential))));
     }
 
-    private static Map<String, Object> coordinated(String mode, Path store) throws Exception {
-        configure(store);
+    private static Map<String, Object> coordinated(String mode, Path store, Path marker) throws Exception {
+        configure(store, null, null);
         RecoveryManager manager = RecoveryManager.manager(RecoveryManager.DIRECT_MANAGEMENT);
         manager.initialize();
         var registry = new Registry();
@@ -360,7 +342,7 @@ public final class PooledJta {
         var report = new java.util.LinkedHashMap<String, Object>();
         try {
             for (Database database : Database.values()) {
-                pools.put(database, pool(database, registry));
+                pools.put(database, pool(database, url(database), Duration.ofSeconds(30), false, registry));
             }
             if (mode.equals("recover")) {
                 // Two scans: the first can only observe a participant, a later one may settle it.
@@ -374,7 +356,7 @@ public final class PooledJta {
                 if (mode.equals("run")) {
                     report.put("committed", contend(staff, "jta"));
                 } else if (!mode.equals("recover")) {
-                    hold = mode;
+                    holdUntilKilled(mode, marker);
                     staff.hire("crash-" + mode, false);
                     throw new IllegalStateException("Reached the end of a held transaction");
                 }
@@ -394,8 +376,8 @@ public final class PooledJta {
     public static void main(String[] args) throws Exception {
         String mode = args[0];
         Path output = Path.of(args[1]);
-        marker = output;
-        var report = Set.of("local", "hikari").contains(mode) ? local(mode) : coordinated(mode, Path.of(args[2]));
+        var report = Set.of("local", "hikari").contains(mode) ? local(mode)
+                : coordinated(mode, Path.of(args[2]), output);
         Files.writeString(output, JsonMapper.shared().writeValueAsString(report));
         System.exit(0);
     }
