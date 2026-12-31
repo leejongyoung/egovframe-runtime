@@ -20,12 +20,14 @@ import org.springframework.data.jpa.repository.config.EnableJpaAuditing;
 import org.springframework.integration.channel.DirectChannel;
 import org.springframework.integration.channel.QueueChannel;
 import org.springframework.integration.dsl.IntegrationFlow;
+import org.springframework.transaction.annotation.Isolation;
 
 @SpringBootConfiguration
 @EnableAutoConfiguration
 @EnableJpaAuditing
 @EnableBatchProcessing
-@EnableJdbcJobRepository
+// 기본값 SERIALIZABLE은 PostgreSQL에서 병렬 Step 시작을 직렬화 충돌로 실패시킬 수 있습니다.
+@EnableJdbcJobRepository(isolationLevelForCreate = Isolation.READ_COMMITTED)
 @ImportResource({"classpath:legacy-batch6-cursor.xml", "classpath:legacy-files.xml"})
 class Candidate {
     @Configuration(proxyBeanMethods = false)
