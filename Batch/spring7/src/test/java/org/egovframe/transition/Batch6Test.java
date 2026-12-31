@@ -381,12 +381,14 @@ class Batch6Test {
     @Test
     void restartIndexedInputAfterRotationReplacementAndRestore(@TempDir Path dir) throws Exception {
         var original = Files.writeString(dir.resolve("sales_NDX_20261230090000.csv"), "1\n2\n3\n");
+        Files.writeString(dir.resolve("sales_NDX_20261230093000.txt"), "7\n8\n9\n");
         var params = parameters(9);
         var failed = policy.run(indexedSales(dir, true), params);
         assertThat(failed.getStatus()).isEqualTo(BatchStatus.FAILED);
         assertThat(jdbc.queryForList("select item from deliveries where day_id=9", Integer.class)).containsExactly(1);
 
         Files.writeString(dir.resolve("sales_NDX_20261231090000.csv"), "4\n5\n6\n");
+        Files.writeString(dir.resolve("sales_NDX_20261231093000.csv.bak"), "10\n11\n12\n");
         Path backup = Files.move(original, dir.resolve("original.bak"));
         var missing = policy.run(indexedSales(dir, false), params);
         assertThat(missing.getStatus()).isEqualTo(BatchStatus.FAILED);
