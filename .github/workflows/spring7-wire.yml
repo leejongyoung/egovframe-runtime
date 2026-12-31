@@ -1,0 +1,40 @@
+name: Boot 3 and 4 message and OpenAPI contracts
+on:
+  push:
+    branches: [test/spring7-dto-contracts]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    if: github.repository == 'leejongyoung/egovframe-runtime'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        java: ['17', '21', '25']
+        boot: ['4.1.4', '4.2.1']
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: verification/*/verify.py
+      - run: echo "JAVA17_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - run: python3 -B verification/wire/verify.py '${{ matrix.boot }}'
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: wire-${{ matrix.boot }}-jdk-${{ matrix.java }}
+          path: verification/wire/actual.json
+          if-no-files-found: ignore

@@ -40,14 +40,14 @@ def run(*args, cwd=None, env=None):
     return result.stdout
 
 
-def classpath(module, out, env):
+def classpath(module, out, env, options=()):
     if (module / 'pom.xml').exists():
-        run('mvn', '-B', '-ntp', '-q', '-Dmaven.test.skip=true', 'compile', 'dependency:build-classpath',
+        run('mvn', '-B', '-ntp', '-q', *options, '-Dmaven.test.skip=true', 'compile', 'dependency:build-classpath',
             f'-Dmdep.outputFile={out}', cwd=module, env=env)
         return f"{module / 'target/classes'}{os.pathsep}{out.read_text().strip()}"
     script = out.with_suffix('.gradle')
     script.write_text(GRADLE)
-    run('./gradlew', '--console=plain', '-q', '-I', script, f'-Dprobe.out={out}', 'probeClasspath', cwd=module, env=env)
+    run('./gradlew', '--console=plain', '-q', *options, '-I', script, f'-Dprobe.out={out}', 'probeClasspath', cwd=module, env=env)
     return out.read_text().strip()
 
 
