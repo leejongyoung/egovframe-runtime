@@ -53,7 +53,6 @@ import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.access.intercept.FilterSecurityInterceptor;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
-import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
@@ -254,11 +253,6 @@ public class EgovSecurityConfiguration {
     }
 
     @Bean
-    public UsernamePasswordAuthenticationFilter usernamePasswordAuthenticationFilter(AuthenticationManager authenticationManager) {
-        return new UsernamePasswordAuthenticationFilter(authenticationManager);
-    }
-
-    @Bean
     public EgovLoginFailHandler egovLoginFailHandler(EgovSecurityConfig securityConfig) {
         return new EgovLoginFailHandler(securityConfig);
     }
@@ -317,7 +311,6 @@ public class EgovSecurityConfiguration {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, AuthenticationManager authManager,
                                                    SecurityContextRepository securityContextRepository, FilterSecurityInterceptor filterSecurityInterceptor,
-                                                   UsernamePasswordAuthenticationFilter usernamePasswordAuthenticationFilter,
                                                    EgovSecurityConfig securityConfig) throws Exception {
 
         // 익명사용자 활성화
@@ -417,8 +410,6 @@ public class EgovSecurityConfiguration {
             }
 
         });
-
-        http.addFilterBefore(usernamePasswordAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
     }

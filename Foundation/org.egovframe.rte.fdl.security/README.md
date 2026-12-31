@@ -130,6 +130,14 @@ Spring 트랜잭션 안에서 권한을 변경하고 `reload()`를 호출하면 
 
 재적재가 동시에 실행되면 가장 늦게 시작한 재적재의 결과를 유지합니다. 먼저 시작한 재적재가 늦게 끝나도 이전 정책으로 되돌아가지 않습니다.
 
+### 5) 동시 세션 제한에 필요한 리스너
+
+`errorIfMaximumExceeded=true`로 새 로그인을 거부하려면 서블릿 컨테이너에 `HttpSessionEventPublisher`를 리스너로 등록해야 합니다. 등록하지 않으면 로그아웃하거나 만료된 세션도 접속 중으로 계산되어 다시 로그인할 수 없습니다.
+
+```java
+servletContext.addListener(new org.springframework.security.web.session.HttpSessionEventPublisher());
+```
+
 ---
 
 ## Spring Security — 메서드 기반 설정 예시

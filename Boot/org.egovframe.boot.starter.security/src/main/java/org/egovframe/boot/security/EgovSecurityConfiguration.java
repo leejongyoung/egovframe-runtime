@@ -23,6 +23,7 @@ import org.egovframe.boot.security.userdetails.hierarchicalroles.HierarchyString
 import org.egovframe.boot.security.userdetails.jdbc.EgovJdbcUserDetailsManager;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
@@ -55,10 +56,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
-import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.session.HttpSessionEventPublisher;
 import org.springframework.security.web.util.matcher.AnyRequestMatcher;
 import org.springframework.security.web.util.matcher.MediaTypeRequestMatcher;
 import org.springframework.security.web.util.matcher.RegexRequestMatcher;
@@ -247,13 +248,6 @@ public class EgovSecurityConfiguration {
     }
 
     @Bean
-    public UsernamePasswordAuthenticationFilter usernamePasswordAuthenticationFilter(AuthenticationManager authenticationManager) {
-        UsernamePasswordAuthenticationFilter filter = new UsernamePasswordAuthenticationFilter();
-        filter.setAuthenticationManager(authenticationManager);
-        return filter;
-    }
-
-    @Bean
     public EgovLoginFailHandler egovLoginFailHandler() {
         return new EgovLoginFailHandler(properties);
     }
@@ -286,6 +280,13 @@ public class EgovSecurityConfiguration {
         return source;
     }
 
+    /** 로그아웃하거나 만료된 세션을 동시 접속 수에서 제외합니다. */
+    @Bean
+    @ConditionalOnMissingBean
+    public HttpSessionEventPublisher httpSessionEventPublisher() {
+        return new HttpSessionEventPublisher();
+    }
+
     @Bean
     public SecurityContextRepository securityContextRepository() {
         return new HttpSessionSecurityContextRepository();
@@ -298,8 +299,7 @@ public class EgovSecurityConfiguration {
             EgovReloadableFilterInvocationSecurityMetadataSource databaseSecurityMetadataSource,
             @Qualifier("roleHierarchy") RoleHierarchy roleHierarchy,
             LoginUrlAuthenticationEntryPoint loginUrlAuthenticationEntryPoint,
-            EgovAccessDeniedHandler egovAccessDeniedHandler,
-            UsernamePasswordAuthenticationFilter usernamePasswordAuthenticationFilter
+            EgovAccessDeniedHandler egovAccessDeniedHandler
     ) throws Exception {
 
         // 익명사용자 활성화
@@ -393,8 +393,6 @@ public class EgovSecurityConfiguration {
             }
 
         });
-
-        http.addFilterBefore(usernamePasswordAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
     }
