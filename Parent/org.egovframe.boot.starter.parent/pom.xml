@@ -246,6 +246,18 @@
                 <scope>import</scope>
             </dependency>
 
+            <!-- Boot BOM 외 Jakarta EE 11 API -->
+            <dependency>
+                <groupId>jakarta.servlet.jsp</groupId>
+                <artifactId>jakarta.servlet.jsp-api</artifactId>
+                <version>4.0.0</version>
+            </dependency>
+            <dependency>
+                <groupId>jakarta.el</groupId>
+                <artifactId>jakarta.el-api</artifactId>
+                <version>6.0.1</version>
+            </dependency>
+
             <!-- Boot BOM 외 실행환경 라이브러리 -->
             <dependency>
                 <groupId>kr.dogfoot</groupId>
