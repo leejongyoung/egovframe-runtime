@@ -542,6 +542,49 @@ class Batch6Test {
     }
 
     @Test
+    void restartQuotedCsvImport() throws Exception {
+        var params = parameters(14);
+        var labels = new java.util.ArrayList<String>();
+        var failed = policy.run(quotedImport(labels, true), params);
+        assertThat(failed.getStatus()).isEqualTo(BatchStatus.FAILED);
+        assertThat(labels).containsExactly("서울, 중구");
+
+        var resumed = policy.run(quotedImport(labels, false), params);
+        assertThat(resumed.getJobInstanceId()).isEqualTo(failed.getJobInstanceId());
+        assertThat(resumed.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(labels).containsExactly("서울, 중구", "부산", "대전");
+        assertThat(jdbc.queryForList("select item from deliveries where day_id=14 order by item", Integer.class))
+                .containsExactly(1, 2, 3);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private Job quotedImport(List<String> labels, boolean interrupt) {
+        var objects = new EgovObjectMapper<Entry>();
+        objects.setType(Entry.class);
+        objects.setNames(new String[] {"label", "item"});
+        objects.afterPropertiesSet();
+        var mapper = new EgovDefaultLineMapper<Entry>();
+        mapper.setLineTokenizer((EgovLineTokenizer) new EgovDelimitedLineTokenizer());
+        mapper.setObjectMapper(objects);
+        mapper.afterPropertiesSet();
+        var rows = "\"서울, 중구\",\"1\"\n\"부산\",\"2\"\n\"대전\",\"3\"\n";
+        var reader = new FlatFileItemReader<>(new ByteArrayResource(rows.getBytes(StandardCharsets.UTF_8)), mapper);
+        reader.setEncoding("UTF-8");
+        var step = new StepBuilder("importQuoted", repository).<Entry, Entry>chunk(1)
+                .transactionManager(transactions).reader(reader)
+                .writer(chunk -> {
+                    for (var row : chunk) {
+                        jdbc.update("insert into deliveries values (14, ?)", row.getItem());
+                        if (interrupt && row.getItem() == 2) {
+                            throw new IllegalStateException("두 번째 행 커밋 전 실패");
+                        }
+                        labels.add(row.getLabel());
+                    }
+                }).build();
+        return new JobBuilder("quotedImport", repository).start(step).build();
+    }
+
+    @Test
     void restartByteRecordsWithDifferentInputBoundaries() throws Exception {
         var params = parameters(8);
         var failed = policy.run(byteRecords(2, true), params);
