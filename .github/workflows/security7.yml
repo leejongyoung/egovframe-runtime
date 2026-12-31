@@ -65,6 +65,7 @@ jobs:
             pom.xml
             Parent/*/pom.xml
             Boot/org.egovframe.boot.starter.security/pom.xml
+            Foundation/org.egovframe.rte.fdl.access/pom.xml
             Foundation/org.egovframe.rte.fdl.security/pom.xml
       - name: Build and test security modules with release 17
         env:

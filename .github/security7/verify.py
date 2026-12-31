@@ -1,4 +1,4 @@
-"""FDL Security와 보안 스타터를 지정한 Boot 버전으로 빌드하고 실행 결과를 확인합니다."""
+"""FDL Access·Security와 보안 스타터를 지정한 Boot 버전으로 빌드하고 실행 결과를 확인합니다."""
 import argparse
 import os
 from pathlib import Path
@@ -12,6 +12,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / 'Boot'))
 from verify import baseline  # noqa: E402
 
+ACCESS = ROOT / 'Foundation/org.egovframe.rte.fdl.access'
 FDL = ROOT / 'Foundation/org.egovframe.rte.fdl.security'
 STARTER = 'org.egovframe.boot.starter.security'
 
@@ -47,7 +48,10 @@ def check(module, sources, versions):
         raise SystemExit(f'{sources.name}: 실패하거나 생략된 테스트가 있습니다.')
     properties = {p.get('name'): p.get('value') for p in suites[0].findall('properties/property')}
     jars = {Path(entry).name for entry in properties['java.class.path'].split(':')}
-    for jar in (f"spring-tx-{versions['spring.framework']}.jar", f"spring-security-web-{versions['spring.security']}.jar"):
+    required = [f"spring-tx-{versions['spring.framework']}.jar"]
+    if sources != ACCESS:
+        required.append(f"spring-security-web-{versions['spring.security']}.jar")
+    for jar in required:
         if jar not in jars:
             raise SystemExit(f'{sources.name}: 클래스패스에 {jar}가 없습니다.')
     for path in (module / 'target/classes').rglob('*.class'):
@@ -89,6 +93,7 @@ def main():
                  'jakarta.servlet': '6.1.0', 'jakarta.annotation': '3.0.0', 'jackson': '2.21.9'}
     options = [f'-D{name}.version={version}' for name, version in overrides.items()]
     maven(HERE, *options, 'clean', 'package')
+    check(ACCESS, ACCESS, versions)
     check(FDL, FDL, versions)
     check_databases(FDL, FDL.name, lambda *arguments: maven(HERE, *options, *arguments))
 
