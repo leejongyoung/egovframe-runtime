@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>org.egovframe.verification</groupId>
+    <artifactId>dto-contracts</artifactId>
+    <version>1</version>
+    <packaging>pom</packaging>
+    <properties><boot.version>4.2.1</boot.version></properties>
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.boot</groupId><artifactId>spring-boot-dependencies</artifactId>
+                <version>${boot.version}</version><type>pom</type><scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+    <!-- Boot가 관리하는 Jackson 3만 가져와 공식 저장소의 원래 클래스 경로 앞에 둡니다. -->
+    <dependencies>
+        <dependency><groupId>tools.jackson.core</groupId><artifactId>jackson-databind</artifactId></dependency>
+    </dependencies>
+</project>

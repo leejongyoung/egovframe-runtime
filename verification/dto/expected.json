@@ -1,0 +1,132 @@
+{
+  "default": {
+    "reordered": 52,
+    "types": {
+      "modulith-common-components": {
+        "egovframework.com.cop.brd.service.BbsVO": [
+          "unreadable"
+        ],
+        "egovframework.com.cop.brd.service.CommentVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.cop.brd.service.StsfdgVO": [
+          "unreadable"
+        ],
+        "egovframework.com.sec.rgm.service.AuthorGroupInfoVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.uss.olp.qim.service.QestnrInfoVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.uss.olp.qim.service.QustnrIemVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.uss.olp.qim.service.QustnrQesitmVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.uss.olp.qqm.service.QestnrInfoVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.uss.olp.qqm.service.QustnrQesitmVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.uss.olp.qri.service.QustnrRspnsResultVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.uss.olp.qrm.service.QestnrInfoVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.uss.olp.qrm.service.QustnrRespondInfoVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ]
+      },
+      "msa-common-components/EgovAuthor": {
+        "egovframework.com.sec.rgm.service.AuthorGroupInfoVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ]
+      },
+      "msa-common-components/EgovBoard": {
+        "egovframework.com.cop.brd.service.BbsVO": [
+          "unreadable"
+        ],
+        "egovframework.com.cop.brd.service.CommentVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.cop.brd.service.StsfdgVO": [
+          "unreadable"
+        ]
+      },
+      "msa-common-components/EgovLogin": {
+        "egovframework.com.uat.uia.service.LoginVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ]
+      },
+      "msa-common-components/EgovQuestionnaire": {
+        "egovframework.com.uss.olp.qim.service.QestnrInfoVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.uss.olp.qim.service.QustnrQesitmVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.uss.olp.qmc.service.QestnrInfoVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.uss.olp.qmc.service.QustnrQesitmVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.uss.olp.qmc.service.QustnrRespondInfoVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.uss.olp.qqm.service.QestnrInfoVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.uss.olp.qqm.service.QustnrIemVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.uss.olp.qqm.service.QustnrQesitmVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.uss.olp.qri.service.QustnrRspnsResultVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ],
+        "egovframework.com.uss.olp.qrm.service.QestnrInfoVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ]
+      },
+      "msa-edu/portal-service": {
+        "org.egovframe.cloud.portalservice.api.attachment.dto.AttachmentTempSaveRequestDto": [
+          "unreadable"
+        ],
+        "org.egovframe.cloud.portalservice.api.menu.dto.MenuDnDRequestDto": [
+          "field initializers lost"
+        ]
+      },
+      "template-simple-backend": {
+        "egovframework.let.cop.bbs.dto.request.BbsAttributeUpdateRequestDTO": [
+          "rejects \"\" null: posblAtchFileNumber"
+        ],
+        "egovframework.let.cop.com.service.BoardUseInfVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage, rowNo, sortOrdr"
+        ],
+        "egovframework.let.uss.umt.service.MberManageVO": [
+          "rejects \"\" null: firstIndex, lastIndex, pageIndex, pageSize, pageUnit, recordCountPerPage"
+        ]
+      }
+    }
+  },
+  "jackson2-defaults": {
+    "reordered": 0,
+    "types": {
+      "msa-edu/user-service": {
+        "org.egovframe.cloud.userservice.api.role.dto.AuthorizationUpdateRequestDto": [
+          "unreadable"
+        ]
+      }
+    }
+  },
+  "totals": {
+    "endpoints": 319,
+    "requests": 87,
+    "responses": 75
+  }
+}
