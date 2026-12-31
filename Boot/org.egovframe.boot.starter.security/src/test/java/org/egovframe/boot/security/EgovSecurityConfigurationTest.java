@@ -29,6 +29,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
@@ -47,6 +48,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.util.pattern.PatternParseException;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -125,8 +127,7 @@ class EgovSecurityConfigurationTest {
             var jdbc = new JdbcTemplate(context.getBean("dataSource", EmbeddedDatabase.class));
             var encoder = assertInstanceOf(BCryptPasswordEncoder.class, context.getBean(PasswordEncoder.class));
             jdbc.update("INSERT INTO users (user_id, password, enabled) VALUES ('editor', ?, true)", encoder.encode("test-password"));
-            var mvc = MockMvcBuilders.webAppContextSetup(context)
-                    .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
+            var mvc = securityMvc(context);
             String report = "/public/reports/latest";
             mvc.perform(get(report)).andExpect(status().is3xxRedirection());
             mvc.perform(post("/loginProcess")).andExpect(status().isForbidden()).andExpect(forwardedUrl("/csrfAccessDenied"));
@@ -144,14 +145,8 @@ class EgovSecurityConfigurationTest {
     void reloadSwapsPathAndRegexPermissionsForTwoSignedInUsers() {
         withPolicies.withPropertyValues("org.egovframe.security.csrf=true").run(context -> {
             var jdbc = new JdbcTemplate(context.getBean("dataSource", EmbeddedDatabase.class));
-            var encoder = context.getBean(PasswordEncoder.class);
-            for (String user : List.of("editor", "approver")) {
-                jdbc.update("INSERT INTO users (user_id, password, enabled) VALUES (?, ?, true)",
-                        user, encoder.encode("test-password"));
-            }
-            jdbc.update("INSERT INTO authorities VALUES ('approver', 'ROLE_APPROVER')");
-            var mvc = MockMvcBuilders.webAppContextSetup(context)
-                    .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
+            addPolicyUsers(jdbc, context.getBean(PasswordEncoder.class));
+            var mvc = securityMvc(context);
             var source = context.getBean(EgovReloadableFilterInvocationSecurityMetadataSource.class);
             var editor = login(mvc, "editor");
             var approver = login(mvc, "approver");
@@ -173,14 +168,52 @@ class EgovSecurityConfigurationTest {
     }
 
     @Test
+    void reloadReadsOnlyCommittedPolicyChangesFromAnotherConnection() {
+        withPolicies.withPropertyValues("org.egovframe.security.csrf=true").run(context -> {
+            var db = context.getBean("dataSource", EmbeddedDatabase.class);
+            var jdbc = new JdbcTemplate(db);
+            addPolicyUsers(jdbc, context.getBean(PasswordEncoder.class));
+            var mvc = securityMvc(context);
+            var source = context.getBean(EgovReloadableFilterInvocationSecurityMetadataSource.class);
+            var editor = login(mvc, "editor");
+            var approver = login(mvc, "approver");
+
+            // DB에는 변경을 확정했지만 재적재 전의 두 세션은 기존 정책을 사용합니다.
+            setReviewAndDraftRoles(jdbc, "ROLE_VIEWER", "ROLE_APPROVER");
+            expectAccess(mvc, editor, "editor", "/public/drafts/1", "/review/7");
+            expectAccess(mvc, approver, "approver", "/review/7", "/public/drafts/1");
+
+            // 편집 연결에서 변경을 되돌리는 동안 별도 연결의 재적재는 직전 커밋만 읽어야 합니다.
+            try (var connection = db.getConnection()) {
+                connection.setAutoCommit(false);
+                var pending = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+                setReviewAndDraftRoles(pending, "ROLE_APPROVER", "ROLE_VIEWER");
+                source.reload();
+                expectAccess(mvc, editor, "editor", "/review/7", "/public/drafts/1");
+                expectAccess(mvc, approver, "approver", "/public/drafts/1", "/review/7");
+
+                connection.rollback();
+                source.reload();
+                expectAccess(mvc, editor, "editor", "/review/7", "/public/drafts/1");
+                expectAccess(mvc, approver, "approver", "/public/drafts/1", "/review/7");
+
+                setReviewAndDraftRoles(pending, "ROLE_APPROVER", "ROLE_VIEWER");
+                connection.commit();
+            }
+            source.reload();
+            expectAccess(mvc, editor, "editor", "/public/drafts/1", "/review/7");
+            expectAccess(mvc, approver, "approver", "/review/7", "/public/drafts/1");
+        });
+    }
+
+    @Test
     void failedReloadKeepsLastSuccessfulRulesUntilCorrectedPolicyIsApplied() {
         withPolicies.withPropertyValues("org.egovframe.security.csrf=true").run(context -> {
             var jdbc = new JdbcTemplate(context.getBean("dataSource", EmbeddedDatabase.class));
             var encoder = context.getBean(PasswordEncoder.class);
             jdbc.update("INSERT INTO users (user_id, password, enabled) VALUES ('editor', ?, true)",
                     encoder.encode("test-password"));
-            var mvc = MockMvcBuilders.webAppContextSetup(context)
-                    .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
+            var mvc = securityMvc(context);
             var source = context.getBean(EgovReloadableFilterInvocationSecurityMetadataSource.class);
             var editor = login(mvc, "editor");
 
@@ -211,6 +244,19 @@ class EgovSecurityConfigurationTest {
             mvc.perform(get("/archive/7").session(editor))
                     .andExpect(status().isForbidden()).andExpect(forwardedUrl("/accessDenied"));
         });
+    }
+
+    private static MockMvc securityMvc(WebApplicationContext context) {
+        return MockMvcBuilders.webAppContextSetup(context)
+                .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
+    }
+
+    private static void addPolicyUsers(JdbcTemplate jdbc, PasswordEncoder encoder) {
+        for (String user : List.of("editor", "approver")) {
+            jdbc.update("INSERT INTO users (user_id, password, enabled) VALUES (?, ?, true)",
+                    user, encoder.encode("test-password"));
+        }
+        jdbc.update("INSERT INTO authorities VALUES ('approver', 'ROLE_APPROVER')");
     }
 
     private static void setReviewAndDraftRoles(JdbcTemplate jdbc, String review, String draft) {
