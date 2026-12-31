@@ -8,16 +8,24 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.Properties;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.IntStream;
 
 import javax.sql.DataSource;
 
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.egovframe.rte.bat.core.item.composite.reader.EgovCompositeCursorReader;
+import org.egovframe.rte.bat.core.item.database.EgovMyBatisBatchItemWriter;
 import org.egovframe.rte.bat.core.item.file.EgovFlatFileByteReader;
 import org.egovframe.rte.bat.core.item.file.EgovIndexFileReader;
 import org.egovframe.rte.bat.core.item.file.EgovIndexFileWriter;
@@ -32,11 +40,14 @@ import org.egovframe.rte.bat.core.operation.lock.EgovJdbcResourceLock;
 import org.egovframe.rte.bat.core.operation.lock.EgovResourceLockException;
 import org.egovframe.rte.bat.core.operation.lock.EgovResourceLockStepListener;
 import org.egovframe.rte.bat.core.step.TaskletShellStep;
+import org.egovframe.rte.bat.support.EgovJobVariableListener;
+import org.egovframe.rte.bat.support.EgovStepVariableListener;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecution;
@@ -64,6 +75,7 @@ import org.springframework.batch.infrastructure.item.file.mapping.DefaultLineMap
 import org.springframework.batch.infrastructure.item.file.mapping.PassThroughLineMapper;
 import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineTokenizer;
 import org.springframework.batch.infrastructure.item.file.transform.PassThroughLineAggregator;
+import org.springframework.batch.infrastructure.item.support.ListItemReader;
 import org.springframework.batch.infrastructure.repeat.RepeatStatus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootVersion;
@@ -682,6 +694,50 @@ class Batch6Test {
         assertThat(resumed.getStatus()).isEqualTo(BatchStatus.COMPLETED);
         assertThat(jdbc.queryForList("select item from deliveries where day_id=7 order by item", Integer.class))
                 .containsExactly(1, 2, 3);
+    }
+
+    interface SalesMapper {
+        @Insert("insert into sales(id, batch_id, org) values (#{id}, #{batchId,jdbcType=VARCHAR}, #{org,jdbcType=VARCHAR})")
+        void add(Map<String, Object> parameters);
+    }
+
+    @Test
+    void parallelMyBatisWritersKeepSharedVariables(@Autowired DataSource db) throws Exception {
+        jdbc.execute("create table sales(id int primary key, batch_id varchar(20), org varchar(20))");
+        var configuration = new Configuration(new Environment("sales", new SpringManagedTransactionFactory(), db));
+        configuration.addMapper(SalesMapper.class);
+        var sessions = new SqlSessionFactoryBuilder().build(configuration);
+        var jobVariables = new EgovJobVariableListener();
+        jobVariables.setPros(variable("batchId", "B-2026"));
+        var stepVariables = new EgovStepVariableListener();
+        stepVariables.setPros(variable("org", "SEOUL"));
+        try (var executor = new SimpleAsyncTaskExecutor()) {
+            var flows = IntStream.range(0, 4).mapToObj(n -> {
+                var writer = new EgovMyBatisBatchItemWriter<Map<String, Object>>();
+                writer.setSqlSessionFactory(sessions);
+                writer.setStatementId(SalesMapper.class.getName() + ".add");
+                writer.setJobVariable(jobVariables);
+                writer.setStepVariable(stepVariables);
+                var rows = IntStream.range(n * 5000, (n + 1) * 5000).mapToObj(id -> Map.<String, Object>of("id", id)).toList();
+                var step = new StepBuilder("sales" + n, repository).<Map<String, Object>, Map<String, Object>>chunk(500)
+                        .transactionManager(transactions).reader(new ListItemReader<>(rows)).writer(writer)
+                        .listener(stepVariables).build();
+                return new FlowBuilder<SimpleFlow>("sales" + n).start(step).build();
+            }).toArray(SimpleFlow[]::new);
+            var job = new JobBuilder("sales", repository).listener(jobVariables)
+                    .start(new FlowBuilder<SimpleFlow>("parallel").split(executor).add(flows).build()).end().build();
+            assertThat(policy.run(job, parameters(17)).getStatus()).isEqualTo(BatchStatus.COMPLETED);
+            assertThat(jdbc.queryForObject("select count(*) from sales where batch_id='B-2026' and org='SEOUL'", Integer.class))
+                    .isEqualTo(20000);
+        } finally {
+            jdbc.execute("drop table sales");
+        }
+    }
+
+    private static Properties variable(String name, String value) {
+        var properties = new Properties();
+        properties.setProperty(name, value);
+        return properties;
     }
 
     @Test
