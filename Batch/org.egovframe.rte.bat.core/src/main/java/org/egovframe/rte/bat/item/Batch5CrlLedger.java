@@ -11,6 +11,9 @@ package org.egovframe.rte.bat.item;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.MessageDigest;
@@ -19,6 +22,7 @@ import java.security.SecureRandom;
 import java.security.Signature;
 import java.security.cert.X509Certificate;
 import java.security.spec.X509EncodedKeySpec;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
 
@@ -54,17 +58,34 @@ final class Batch5CrlLedger {
         }
     }
 
-    private static void requireProof(PublicKey signer, String message, String proof, String error)
+    private static byte[] requireProof(PublicKey signer, String message, String proof, String error)
             throws GeneralSecurityException {
+        if (proof == null) {
+            throw new SecurityException(error);
+        }
+        byte[] signature = Base64.getDecoder().decode(proof);
         var verifier = Signature.getInstance("Ed25519");
         verifier.initVerify(signer);
         verifier.update(message.getBytes(StandardCharsets.US_ASCII));
-        if (proof == null || !verifier.verify(Base64.getDecoder().decode(proof))) {
+        if (!verifier.verify(signature)) {
             throw new SecurityException(error);
+        }
+        return signature;
+    }
+
+    // 복원된 키도 새 난수에 서명할 수 있습니다. 원장·키 백업과 별도로 배포된 현재 승인서만 허용합니다.
+    private static void requireActive(Path activation, byte[] approval) throws IOException {
+        if (!Files.isRegularFile(activation, LinkOption.NOFOLLOW_LINKS)) {
+            throw new SecurityException("CA 인증서 옆에 현재 발행 승인서(.active)가 필요합니다.");
+        }
+        try (var input = Files.newInputStream(activation, LinkOption.NOFOLLOW_LINKS)) {
+            if (!Arrays.equals(approval, input.readNBytes(approval.length + 1))) {
+                throw new SecurityException("현재 발행 승인서와 다른 CRL 또는 전용 키입니다.");
+            }
         }
     }
 
-    byte[] latest(X509Certificate issuer, Batch5DistributionPoint.Sources sources)
+    byte[] latest(X509Certificate issuer, Batch5DistributionPoint.Sources sources, Path activation)
             throws IOException, GeneralSecurityException {
         if (Batch5DistributionPoint.sameHost(sources.primary(), base)
                 || Batch5DistributionPoint.sameHost(sources.witness(), base)) {
@@ -87,7 +108,7 @@ final class Batch5CrlLedger {
             throw new SecurityException("CRL 발행본 전용 공개 키가 없습니다.");
         }
         String release = ca + "\n" + hash + "\n" + response.releaseKey() + "\n";
-        requireProof(releaseRoot, "egovframe-batch-release-v1\n" + release, response.releaseProof(),
+        byte[] approval = requireProof(releaseRoot, "egovframe-batch-release-v1\n" + release, response.releaseProof(),
                 "발행 승인 증명이 없거나 원장 CRL과 일치하지 않습니다.");
         var active = publicKey("Batch-CRL-Release-Key", response.releaseKey());
         if (active.equals(key) || active.equals(releaseRoot)) {
@@ -96,6 +117,7 @@ final class Batch5CrlLedger {
         // 과거 발행 승인서는 계속 유효할 수 있으므로 현재도 그 키로 응답할 수 있는지 확인합니다.
         requireProof(active, "egovframe-batch-live-v1\n" + request, response.liveProof(),
                 "이번 요청에 대한 활성 발행본 증명이 없거나 올바르지 않습니다.");
+        requireActive(activation, approval);
         return response.body();
     }
 }

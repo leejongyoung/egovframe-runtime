@@ -71,7 +71,7 @@ public final class Batch5Revocation {
         verify(registered);
     }
 
-    private record Authority(X509Certificate issuer, String source, URI witness) {
+    private record Authority(X509Certificate issuer, Path activation, String source, URI witness) {
         boolean issued(X509Certificate certificate) throws GeneralSecurityException {
             if (!certificate.getIssuerX500Principal().equals(issuer.getSubjectX500Principal())) {
                 return false;
@@ -117,7 +117,8 @@ public final class Batch5Revocation {
             }
             Path path = localPath(ISSUER + suffix, properties.getProperty(ISSUER + suffix, ""));
             try (var input = Files.newInputStream(path)) {
-                result.add(new Authority((X509Certificate) factory.generateCertificate(input), source, witness));
+                Path activation = path.resolveSibling(path.getFileName() + ".active");
+                result.add(new Authority((X509Certificate) factory.generateCertificate(input), activation, source, witness));
             }
         }
         return result;
@@ -266,7 +267,7 @@ public final class Batch5Revocation {
                 var witness = validateList(factory, issuer, Batch5DistributionPoint.download(sources.witness()));
                 history.corroborate(issuer, witness, "발급처", "대조처");
                 // 두 배포처가 같은 과거 목록을 반환할 수 있으므로 발행 원장도 매번 확인합니다.
-                var committed = validateList(factory, issuer, ledger.latest(issuer, sources));
+                var committed = validateList(factory, issuer, ledger.latest(issuer, sources, authority.activation()));
                 history.corroborate(issuer, committed, "두 배포처", "발행 원장");
                 lists.put(key, crl);
             }

@@ -153,6 +153,7 @@ class Batch6Test {
     @AfterAll
     static void restoreDistributionPoints() throws Exception {
         Batch5BinaryTest.publish("issuer", "current");
+        Batch5BinaryTest.publish("bridge", "bridge");
         for (String name : List.of("issuer", "foreign", "bridge", "root")) {
             Batch5BinaryTest.witness(name, name.equals("issuer") ? "current" : name);
             Batch5BinaryTest.commitList(name, name.equals("issuer") ? "current" : name);
@@ -226,6 +227,15 @@ class Batch6Test {
                 assertThat(repository.getLastStepExecution(failed.getJobInstance(), "export").getExecutionContext()
                         .getInt("receipts.sequence")).isEqualTo(2);
                 assertThat(Files.readString(output)).isEqualTo(before);
+                // 폐기 전 키를 백업에서 복원해 이번 난수에 정상 서명해도 운영 승인서는 별도로 유지됩니다.
+                Batch5BinaryTest.restoreSigningKey(name, current);
+                Files.move(history, history.resolveSibling("lost-before-restore-" + name));
+                assertThatThrownBy(() -> policy.run(job, params)).isInstanceOf(SecurityException.class)
+                        .hasMessageContaining("현재 발행 승인서와 다른 CRL 또는 전용 키");
+                assertThat(repository.getLastJobExecution("receipts", params).getId()).isEqualTo(failed.getId());
+                assertThat(repository.getLastStepExecution(failed.getJobInstance(), "export").getExecutionContext()
+                        .getInt("receipts.sequence")).isEqualTo(2);
+                assertThat(Files.readString(output)).isEqualTo(before);
                 // 양쪽의 서명·유효기간·내용이 모두 정상이지만 발행 원장이 이미 폐기를 확정한 경우입니다.
                 Batch5BinaryTest.commitList(name, revoked);
                 assertThatThrownBy(() -> policy.run(job, params)).isInstanceOf(SecurityException.class)
@@ -263,6 +273,9 @@ class Batch6Test {
                 Files.copy(Batch5BinaryTest.list(name + "-new"), live, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 Batch5BinaryTest.witness(name, name + "-new");
                 Batch5BinaryTest.commitList(name, name + "-new");
+                if (name.equals("issuer") || name.equals("bridge")) {
+                    Batch5BinaryTest.publish(name, name + "-new");
+                }
             }
         }
         var resumed = policy.run(job, params);

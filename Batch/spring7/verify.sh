@@ -163,7 +163,6 @@ openssl genpkey -algorithm Ed25519 -out "$keys/ledger.key"
 ledger_key=$(openssl pkey -in "$keys/ledger.key" -pubout -outform DER | openssl base64 -A)
 # 발행 승인 상태는 원장과 분리합니다. 원장이 과거 버전에 새 서명을 붙여도 이 상태는 바뀌지 않습니다.
 mkdir "$target/active"
-cp "$target/ledger/"*.crl "$target/active/"
 openssl genpkey -algorithm Ed25519 -out "$keys/release-root.key"
 release_root=$(openssl pkey -in "$keys/release-root.key" -pubout -outform DER | openssl base64 -A)
 chmod a-w "$customer"

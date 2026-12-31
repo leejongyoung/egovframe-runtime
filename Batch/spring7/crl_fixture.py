@@ -6,6 +6,7 @@ import http.server
 import os
 from pathlib import Path
 import re
+import shutil
 import ssl
 import subprocess
 import sys
@@ -24,27 +25,50 @@ def sign(key, message):
 
 
 class Publisher:
-    """Issue only for the test operator's active files, never for the ledger's response body."""
+    """Prepare approvals offline. Only this test keeps backups to exercise retired-key restoration."""
 
-    def __init__(self, keys, active):
+    def __init__(self, keys, target):
         self.keys = keys
-        self.active = active
+        self.active = target / 'active'
         self.releases = {}
+        self.loaded = {}
         self.lock = threading.Lock()
+        numbered = sorted(p.stem for p in target.glob('number-*.crl'))
+        versions = {
+            'issuer': ['current', 'rotated', 'revoked', 'issuer-new', 'other', 'foreign', 'stale', *numbered],
+            'foreign': ['foreign', 'partner-revoked', 'foreign-new'],
+            'bridge': ['bridge', 'bridge-revoked', 'bridge-new'],
+            'root': ['root', 'root-revoked', 'root-new'],
+        }
+        root = keys / 'release-root.key'
+        for name, releases in versions.items():
+            ca = hashlib.sha256((target / (name + '.cer')).read_bytes()).hexdigest()
+            approvals = target / 'approvals' / name
+            approvals.mkdir(parents=True)
+            for version in releases:
+                # 동일한 DER 목록을 새 전용 키로 다시 승인한 경우도 구분합니다.
+                crl = 'current' if version == 'rotated' else version
+                digest = hashlib.sha256((target / (crl + '.crl')).read_bytes()).hexdigest()
+                backup = keys / f'{name}-{version}.backup'
+                subprocess.run(['openssl', 'genpkey', '-algorithm', 'Ed25519', '-out', backup], check=True)
+                der = subprocess.check_output(['openssl', 'pkey', '-in', backup, '-pubout', '-outform', 'DER'])
+                public = base64.b64encode(der).decode('ascii')
+                approval = sign(root, f'egovframe-batch-release-v1\n{ca}\n{digest}\n{public}\n')
+                self.releases[ca, version] = digest, public, approval, backup
+                (approvals / version).write_bytes(base64.b64decode(approval))
+            shutil.copyfile(approvals / releases[0], target / (name + '.cer.active'))
+            (self.active / name).write_text(releases[0])
+        root.unlink()
 
     def attest(self, ca, name, nonce):
         with self.lock:
-            digest = hashlib.sha256((self.active / name).read_bytes()).hexdigest()
-            current = self.releases.get(ca)
+            version = (self.active / Path(name).stem).read_text()
+            digest, public, approval, backup = self.releases[ca, version]
             key = self.keys / (ca + '.key')
-            if not current or current[0] != digest:
+            if self.loaded.get(ca) != version:
                 key.unlink(missing_ok=True)
-                subprocess.run(['openssl', 'genpkey', '-algorithm', 'Ed25519', '-out', key], check=True)
-                der = subprocess.check_output(['openssl', 'pkey', '-in', key, '-pubout', '-outform', 'DER'])
-                public = base64.b64encode(der).decode('ascii')
-                approval = sign(self.keys / 'release-root.key', f'egovframe-batch-release-v1\n{ca}\n{digest}\n{public}\n')
-                self.releases[ca] = digest, public, approval
-            _, public, approval = self.releases[ca]
+                shutil.copyfile(backup, key)
+                self.loaded[ca] = version
             live = sign(key, f'egovframe-batch-live-v1\n{ca}\n{nonce}\n{digest}\n')
             return public, approval, live
 
@@ -149,7 +173,7 @@ def serve(keys, live, command):
             if url.startswith('http://'):
                 server.paths['https://' + url[7:]] = live.parent / 'authority' / path.name
         server.ledger_key = keys / 'ledger.key'
-        server.publisher = Publisher(keys, live.parent / 'active')
+        server.publisher = Publisher(keys, live.parent)
         for name in ('issuer', 'foreign', 'bridge', 'root'):
             ca = hashlib.sha256((live.parent / (name + '.cer')).read_bytes()).hexdigest()
             server.paths['https://ledger.batch.test/latest/' + ca + '.crl'] = live.parent / 'ledger' / (name + '.crl')

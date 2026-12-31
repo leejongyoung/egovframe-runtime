@@ -176,9 +176,18 @@ class Batch5BinaryTest {
         return BASELINE.resolveSibling("ledger").resolve(file);
     }
 
+    private static Path activation(String name) {
+        return BASELINE.resolveSibling(name + ".cer.active");
+    }
+
+    static void restoreSigningKey(String name, String version) throws IOException {
+        Files.writeString(BASELINE.resolveSibling("active").resolve(name), version);
+    }
+
     static void activate(String name, String version) throws IOException {
-        Files.copy(list(version), BASELINE.resolveSibling("active").resolve(name + ".crl"),
+        Files.copy(BASELINE.resolveSibling("approvals").resolve(name).resolve(version), activation(name),
                 java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        restoreSigningKey(name, version);
     }
 
     static void commitList(String name, String version) throws IOException {
@@ -544,6 +553,53 @@ class Batch5BinaryTest {
             } finally {
                 Files.deleteIfExists(marker);
             }
+        }
+    }
+
+    @Test
+    void rejectRestoredKeyEvenForIdenticalCrlWithoutHistory(@TempDir Path dir) throws Exception {
+        Path jar = BASELINE.resolveSibling("single.jar");
+        String mismatch = "현재 발행 승인서와 다른 CRL 또는 전용 키";
+        try (var loader = processorLoader(jar); var context = new GenericApplicationContext()) {
+            context.setClassLoader(loader);
+            load(context, LABEL);
+            @SuppressWarnings("unchecked")
+            ItemProcessor<String, String> processor = context.getBean("labels", ItemProcessor.class);
+            assertThat(processor.process(" 서울 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:서울");
+            // CRL과 발행 승인 루트를 바꾸지 않고 같은 발행본의 전용 키만 교체합니다.
+            activate("issuer", "rotated");
+            assertThat(processor.process(" 부산 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:부산");
+            restoreSigningKey("issuer", "current");
+            assertThatThrownBy(() -> processor.process(" 대구 ")).isInstanceOf(SecurityException.class)
+                    .hasMessageContaining(mismatch);
+            System.setProperty(HISTORY, dir.resolve("empty-history").toString());
+            rejectBeforeOutput(dir, jar, SecurityException.class, mismatch);
+            restoreSigningKey("issuer", "rotated");
+            assertThat(processor.process(" 인천 ")).isEqualTo("org.springframework.batch.item.ItemProcessor:인천");
+        } finally {
+            activate("issuer", "current");
+        }
+    }
+
+    @Test
+    void rejectMissingDamagedOrLinkedActivationBeforeOutput(@TempDir Path dir) throws Exception {
+        Path jar = BASELINE.resolveSibling("single.jar");
+        Path file = activation("issuer");
+        byte[] current = Files.readAllBytes(file);
+        try {
+            Files.delete(file);
+            rejectBeforeOutput(dir, jar, SecurityException.class, "현재 발행 승인서(.active)가 필요합니다");
+            Files.createSymbolicLink(file, BASELINE.resolveSibling("approvals/issuer/current").toAbsolutePath());
+            rejectBeforeOutput(dir, jar, SecurityException.class, "현재 발행 승인서(.active)가 필요합니다");
+            Files.delete(file);
+            for (byte[] invalid : new byte[][] {java.util.Arrays.copyOf(current, current.length - 1),
+                    java.util.Arrays.copyOf(current, current.length + 1), Files.readAllBytes(activation("foreign"))}) {
+                Files.write(file, invalid);
+                rejectBeforeOutput(dir, jar, SecurityException.class, "현재 발행 승인서와 다른 CRL 또는 전용 키");
+            }
+        } finally {
+            Files.deleteIfExists(file);
+            Files.write(file, current);
         }
     }
 
