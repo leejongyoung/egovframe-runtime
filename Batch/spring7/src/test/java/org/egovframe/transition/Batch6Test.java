@@ -379,7 +379,7 @@ class Batch6Test {
     }
 
     @Test
-    void restartIndexedInputAfterRotationAndRestore(@TempDir Path dir) throws Exception {
+    void restartIndexedInputAfterRotationReplacementAndRestore(@TempDir Path dir) throws Exception {
         var original = Files.writeString(dir.resolve("sales_NDX_20261230090000.csv"), "1\n2\n3\n");
         var params = parameters(9);
         var failed = policy.run(indexedSales(dir, true), params);
@@ -392,7 +392,13 @@ class Batch6Test {
         assertThat(missing.getStatus()).isEqualTo(BatchStatus.FAILED);
         assertThat(jdbc.queryForList("select item from deliveries where day_id=9", Integer.class)).containsExactly(1);
 
-        Files.move(backup, original);
+        Files.writeString(original, "1\n8\n9\n");
+        Files.setLastModifiedTime(original, Files.getLastModifiedTime(backup));
+        var replaced = policy.run(indexedSales(dir, false), params);
+        assertThat(replaced.getStatus()).isEqualTo(BatchStatus.FAILED);
+        assertThat(jdbc.queryForList("select item from deliveries where day_id=9", Integer.class)).containsExactly(1);
+
+        Files.move(backup, original, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         var resumed = policy.run(indexedSales(dir, false), params);
         assertThat(resumed.getJobInstanceId()).isEqualTo(failed.getJobInstanceId());
         assertThat(resumed.getStatus()).isEqualTo(BatchStatus.COMPLETED);
