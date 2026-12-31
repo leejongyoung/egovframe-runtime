@@ -701,6 +701,59 @@ class Batch6Test {
                 .containsExactly(1, 2, 3);
     }
 
+    public static class Registration {
+        private String registrant;
+
+        public String getRegistrant() { return registrant; }
+        public void setRegistrant(String registrant) { this.registrant = registrant; }
+    }
+
+    public static class Sale extends Registration {
+        private int id;
+
+        public int getId() { return id; }
+        public void setId(int id) { this.id = id; }
+    }
+
+    @Test
+    void restartImportWithInheritedFields(@Autowired DataSource db) throws Exception {
+        jdbc.execute("create table inherited_sales(id int primary key, registrant varchar(20) not null)");
+        try {
+            var interrupted = new AtomicBoolean();
+            Supplier<Job> sales = () -> {
+                var objects = new EgovObjectMapper<Sale>();
+                objects.setType(Sale.class);
+                objects.setNames(new String[] {"registrant", "id"});
+                objects.afterPropertiesSet();
+                var lines = new EgovDefaultLineMapper<Sale>();
+                lines.setLineTokenizer((EgovLineTokenizer) new EgovDelimitedLineTokenizer());
+                lines.setObjectMapper(objects);
+                var reader = new FlatFileItemReader<>(new ByteArrayResource("kim,1\nlee,2\npark,3\n".getBytes(StandardCharsets.UTF_8)), lines);
+                reader.setName("sales");
+                var writer = new EgovJdbcBatchItemWriter<Sale>();
+                writer.setDataSource(db);
+                writer.setSql("insert into inherited_sales values (?, ?)");
+                writer.setParams(new String[] {"id", "registrant"});
+                writer.setItemPreparedStatementSetter(new EgovMethodMapItemPreparedStatementSetter<>());
+                writer.afterPropertiesSet();
+                var step = new StepBuilder("sales", repository).<Sale, Sale>chunk(1).transactionManager(transactions)
+                        .reader(reader).processor(sale -> {
+                            if (sale.getId() == 2 && interrupted.compareAndSet(false, true)) {
+                                throw new IllegalStateException("두 번째 행 처리 중 실패");
+                            }
+                            return sale;
+                        }).writer(writer).build();
+                return new JobBuilder("inheritedSales", repository).start(step).build();
+            };
+            assertThat(policy.run(sales.get(), parameters(19)).getStatus()).isEqualTo(BatchStatus.FAILED);
+            assertThat(jdbc.queryForList("select registrant from inherited_sales order by id", String.class)).containsExactly("kim");
+            assertThat(policy.run(sales.get(), parameters(19)).getStatus()).isEqualTo(BatchStatus.COMPLETED);
+            assertThat(jdbc.queryForList("select registrant from inherited_sales order by id", String.class)).containsExactly("kim", "lee", "park");
+        } finally {
+            jdbc.execute("drop table inherited_sales");
+        }
+    }
+
     public record Receipt(Integer id, Long amount, Boolean paid, java.util.Date receivedAt, LocalDate dueDate) {
         public Integer getId() { return id; }
         public Long getAmount() { return amount; }
