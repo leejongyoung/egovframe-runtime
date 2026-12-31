@@ -40,6 +40,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -126,19 +127,65 @@ class EgovSecurityConfigurationTest {
             mvc.perform(get(report)).andExpect(status().is3xxRedirection());
             mvc.perform(post("/loginProcess")).andExpect(status().isForbidden()).andExpect(forwardedUrl("/csrfAccessDenied"));
 
-            var form = mvc.perform(get("/public/form")).andExpect(status().isOk()).andReturn();
-            var login = mvc.perform(post("/loginProcess")
-                            .session((MockHttpSession) form.getRequest().getSession(false))
-                            .param("_csrf", form.getResponse().getContentAsString())
-                            .param("username", "editor").param("password", "test-password"))
-                    .andExpect(status().is3xxRedirection()).andReturn();
-            var session = (MockHttpSession) login.getRequest().getSession(false);
+            var session = login(mvc, "editor");
             mvc.perform(get(report).session(session)).andExpect(status().isOk()).andExpect(content().string("editor"));
 
             jdbc.update("UPDATE secured_resources_role SET authority = 'ROLE_APPROVER' WHERE resource_id = 1");
             context.getBean(EgovReloadableFilterInvocationSecurityMetadataSource.class).reload();
             mvc.perform(get(report).session(session)).andExpect(status().isForbidden()).andExpect(forwardedUrl("/accessDenied"));
         });
+    }
+
+    @Test
+    void reloadSwapsPathAndRegexPermissionsForTwoSignedInUsers() {
+        withPolicies.withPropertyValues("org.egovframe.security.csrf=true").run(context -> {
+            var jdbc = new JdbcTemplate(context.getBean("dataSource", EmbeddedDatabase.class));
+            var encoder = context.getBean(PasswordEncoder.class);
+            for (String user : List.of("editor", "approver")) {
+                jdbc.update("INSERT INTO users (user_id, password, enabled) VALUES (?, ?, true)",
+                        user, encoder.encode("test-password"));
+            }
+            jdbc.update("INSERT INTO authorities VALUES ('approver', 'ROLE_APPROVER')");
+            var mvc = MockMvcBuilders.webAppContextSetup(context)
+                    .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
+            var source = context.getBean(EgovReloadableFilterInvocationSecurityMetadataSource.class);
+            var editor = login(mvc, "editor");
+            var approver = login(mvc, "approver");
+
+            // 편집자는 ROLE_EDITOR > ROLE_READER > ROLE_VIEWER 계층으로 초안을 읽습니다.
+            expectAccess(mvc, editor, "editor", "/public/drafts/1", "/review/7");
+            expectAccess(mvc, approver, "approver", "/review/7", "/public/drafts/1");
+
+            jdbc.update("UPDATE secured_resources_role SET authority = 'ROLE_VIEWER' WHERE resource_id = 2");
+            jdbc.update("UPDATE secured_resources_role SET authority = 'ROLE_APPROVER' WHERE resource_id = 3");
+            source.reload();
+            expectAccess(mvc, editor, "editor", "/review/7", "/public/drafts/1");
+            expectAccess(mvc, approver, "approver", "/public/drafts/1", "/review/7");
+
+            jdbc.update("UPDATE secured_resources_role SET authority = 'ROLE_APPROVER' WHERE resource_id = 2");
+            jdbc.update("UPDATE secured_resources_role SET authority = 'ROLE_VIEWER' WHERE resource_id = 3");
+            source.reload();
+            expectAccess(mvc, editor, "editor", "/public/drafts/1", "/review/7");
+            expectAccess(mvc, approver, "approver", "/review/7", "/public/drafts/1");
+        });
+    }
+
+    private static MockHttpSession login(MockMvc mvc, String user) throws Exception {
+        var form = mvc.perform(get("/public/form")).andExpect(status().isOk()).andReturn();
+        var login = mvc.perform(post("/loginProcess")
+                        .session((MockHttpSession) form.getRequest().getSession(false))
+                        .param("_csrf", form.getResponse().getContentAsString())
+                        .param("username", user).param("password", "test-password"))
+                .andExpect(status().is3xxRedirection()).andReturn();
+        return (MockHttpSession) login.getRequest().getSession(false);
+    }
+
+    private static void expectAccess(MockMvc mvc, MockHttpSession session, String user,
+            String allowed, String denied) throws Exception {
+        mvc.perform(get("/app" + allowed).contextPath("/app").servletPath(allowed).session(session))
+                .andExpect(status().isOk()).andExpect(content().string(user));
+        mvc.perform(get("/app" + denied).contextPath("/app").servletPath(denied).session(session))
+                .andExpect(status().isForbidden()).andExpect(forwardedUrl("/accessDenied"));
     }
 
     @Test
