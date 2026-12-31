@@ -1,4 +1,4 @@
-"""DBCP2 with local JPA transactions, then Agroal and Narayana with one JTA transaction over three engines."""
+"""DBCP2 and HikariCP with local JPA transactions, then Agroal and Narayana with JTA over three engines."""
 
 import base64
 import json
@@ -68,14 +68,14 @@ def verify_pooled(root, databases, cutover):
         # MySQL 8 lists in-doubt branches only for accounts with this privilege.
         admin(dbs['mysql'], "GRANT XA_RECOVER_ADMIN ON *.* TO 'probe'@'%';")
 
-        for mode in ('local', 'run'):
+        for mode in ('local', 'hikari', 'run'):
             result = run(root, env, mode, store)
-            prefix = 'local' if mode == 'local' else 'jta'
+            prefix = 'jta' if mode == 'run' else mode
             wanted = sorted(f'{prefix}-{i}' for i in range(24) if i % 3 != 2)
             require(len(wanted) == COMMITTED, 'Wrong oracle')
             for name, engine in ENGINES.items():
                 stats = result[engine]
-                committed = stats['committed'] if mode == 'local' else result['committed']
+                committed = result['committed'] if mode == 'run' else stats['committed']
                 stored = [n for n in stats['read'] if n.startswith(prefix)]
                 require(sorted(committed) == stored == wanted, f'{name}: partial or missing pooled commit')
                 require(stats['active'] == 0 and 1 <= stats['sessions'] <= 3, f'{name}: leaked connection')

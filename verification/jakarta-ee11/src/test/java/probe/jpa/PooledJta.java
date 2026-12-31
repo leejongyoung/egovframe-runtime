@@ -13,6 +13,7 @@ import com.arjuna.ats.jta.common.jtaPropertyManager;
 import com.arjuna.ats.jta.recovery.XAResourceRecoveryHelper;
 import com.arjuna.common.internal.util.propertyservice.BeanPopulator;
 import com.mysql.cj.jdbc.MysqlXADataSource;
+import com.zaxxer.hikari.HikariDataSource;
 import io.agroal.api.AgroalDataSource;
 import io.agroal.api.configuration.supplier.AgroalDataSourceConfigurationSupplier;
 import io.agroal.api.security.NamePrincipal;
@@ -62,6 +63,7 @@ import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.ToIntFunction;
 
 /** Real pools and a real coordinator around the fork's repository. The runner owns every database and kill. */
 public final class PooledJta {
@@ -240,22 +242,42 @@ public final class PooledJta {
         return new ArrayList<>(new TreeSet<>(committed));
     }
 
-    private static Map<String, Object> local() throws Exception {
+    private static BasicDataSource dbcp(Database database) {
+        var pool = new BasicDataSource();
+        pool.setUrl(url(database));
+        pool.setUsername("probe");
+        pool.setPassword(password(database));
+        pool.setMaxTotal(POOL);
+        pool.setMaxWait(Duration.ofSeconds(30));
+        return pool;
+    }
+
+    private static HikariDataSource hikari(Database database) {
+        var pool = new HikariDataSource();
+        pool.setJdbcUrl(url(database));
+        pool.setUsername("probe");
+        pool.setPassword(password(database));
+        pool.setMaximumPoolSize(POOL);
+        pool.setConnectionTimeout(30_000);
+        return pool;
+    }
+
+    private static <T extends DataSource & AutoCloseable> Map<String, Object> local(
+            Database database, T source, String prefix, ToIntFunction<T> active) throws Exception {
+        try (T pool = source; var context = open(Map.of(database, pool), false)) {
+            var staff = context.getBean(Staff.class);
+            var committed = contend(staff, prefix);
+            return Map.of("committed", committed, "read", staff.names().get(database),
+                    "active", active.applyAsInt(pool), "sessions", staff.sessionCount(database));
+        }
+    }
+
+    private static Map<String, Object> local(String mode) throws Exception {
         var report = new java.util.LinkedHashMap<String, Object>();
         for (Database database : Database.values()) {
-            try (var pool = new BasicDataSource()) {
-                pool.setUrl(url(database));
-                pool.setUsername("probe");
-                pool.setPassword(password(database));
-                pool.setMaxTotal(POOL);
-                pool.setMaxWait(Duration.ofSeconds(30));
-                try (var context = open(Map.of(database, pool), false)) {
-                    var staff = context.getBean(Staff.class);
-                    var committed = contend(staff, "local");
-                    report.put(database.name(), Map.of("committed", committed, "read", staff.names().get(database),
-                            "active", pool.getNumActive(), "sessions", staff.sessionCount(database)));
-                }
-            }
+            report.put(database.name(), mode.equals("hikari")
+                    ? local(database, hikari(database), mode, pool -> pool.getHikariPoolMXBean().getActiveConnections())
+                    : local(database, dbcp(database), mode, BasicDataSource::getNumActive));
         }
         return report;
     }
@@ -373,7 +395,7 @@ public final class PooledJta {
         String mode = args[0];
         Path output = Path.of(args[1]);
         marker = output;
-        var report = mode.equals("local") ? local() : coordinated(mode, Path.of(args[2]));
+        var report = Set.of("local", "hikari").contains(mode) ? local(mode) : coordinated(mode, Path.of(args[2]));
         Files.writeString(output, JsonMapper.shared().writeValueAsString(report));
         System.exit(0);
     }
