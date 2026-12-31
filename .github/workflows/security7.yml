@@ -1,0 +1,37 @@
+name: Spring Security 7
+
+on:
+  push:
+    branches: [fix/security7-fdl-transactional-reload]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    if: github.repository == 'leejongyoung/egovframe-runtime'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        boot: ['4.1.4', '4.2.1']
+        java: ['17', '21', '25']
+    name: Boot ${{ matrix.boot }} / JDK ${{ matrix.java }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+          cache-dependency-path: |
+            pom.xml
+            Parent/*/pom.xml
+            Boot/org.egovframe.boot.starter.security/pom.xml
+            Foundation/org.egovframe.rte.fdl.security/pom.xml
+      - name: Build and test security modules with release 17
+        run: python3 .github/security7/verify.py '${{ matrix.boot }}'
