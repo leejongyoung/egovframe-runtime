@@ -2,7 +2,7 @@ name: Spring Security 7
 
 on:
   push:
-    branches: ['fix/security7-*']
+    branches: ['fix/security7-*', integration/security7-starters]
   workflow_dispatch:
 
 permissions:
