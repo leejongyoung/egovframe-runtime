@@ -60,6 +60,7 @@ jobs:
           path: |
             incoming-log/receipts.json
             incoming-log/ledger-report.json
+            incoming-log/quorum-ledger-report.json
             incoming-log/decisions.sqlite
           if-no-files-found: error
   verify:
@@ -111,6 +112,7 @@ jobs:
             verification/jakarta-ee11/target/shipping.json
             verification/jakarta-ee11/target/native-recovery.json
             verification/jakarta-ee11/target/durable.json
+            verification/jakarta-ee11/target/quorum.json
             verification/jakarta-ee11/target/disaster.json
             verification/jakarta-ee11/target/vault/
             verification/jakarta-ee11/target/*.log

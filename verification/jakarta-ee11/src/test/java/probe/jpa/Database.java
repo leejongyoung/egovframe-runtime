@@ -24,6 +24,7 @@ public enum Database {
         int port = Integer.parseInt(System.getenv(prefix + "_PORT"));
         String password = Objects.requireNonNull(System.getenv(prefix + "_PASSWORD"), prefix + "_PASSWORD");
         String url = "jdbc:" + name().toLowerCase(Locale.ROOT) + "://127.0.0.1:" + port + "/jakarta_probe";
-        return new DriverManagerDataSource(url, "probe", password);
+        DataSource source = new DriverManagerDataSource(url, "probe", password);
+        return Boolean.parseBoolean(System.getenv("JAKARTA_QUORUM")) ? new PreparedDataSource(source, this) : source;
     }
 }

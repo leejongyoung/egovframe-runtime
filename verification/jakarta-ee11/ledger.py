@@ -1,6 +1,6 @@
 """Test coordinator: the decision is binding before any participant may commit."""
 
-from contextlib import closing
+from contextlib import ExitStack, closing
 import json
 import os
 import sqlite3
@@ -45,24 +45,33 @@ def dispatch(path, step, message):
 
 
 def serve(folder):
+    from quorum import Quorum, STEPS as quorum_steps
+
+    serve_steps(folder, STEPS, lambda step, message: dispatch(folder / 'decisions.sqlite', step, message))
+    with ExitStack() as stack:
+        serve_steps(folder, quorum_steps, Quorum(stack).exchange, 'quorum-')
+
+
+def serve_steps(folder, steps, handle, prefix=''):
     report = {'receiver': boot(), 'steps': {}}
-    for step in STEPS:
-        path = folder / f'ledger-{step}.json'
+    for step in steps:
+        path = folder / f'ledger-{prefix}{step}.json'
         relay('receive', path)
         data = path.read_bytes()
         command = json.loads(data)
         require(command['sender'] != report['receiver'], 'Ledger must use an independent kernel')
-        result = dispatch(folder / 'decisions.sqlite', step, command['message'])
+        result = handle(step, command['message'])
         report['steps'][step] = result
-        ack = folder / f'decided-{step}.json'
+        ack = folder / f'decided-{prefix}{step}.json'
         persist(ack, encode({'request': digest(data), 'receiver': report['receiver'], 'result': result}))
         relay('publish', ack)
-    persist(folder / 'ledger-report.json', encode(report))
+    persist(folder / f'{prefix}ledger-report.json', encode(report))
 
 
 class Ledger:
-    def __init__(self, folder):
+    def __init__(self, folder, prefix=''):
         self.folder = folder
+        self.prefix = prefix
         self.remote = os.environ.get('GITHUB_ACTIONS') == 'true'
         self.sender = boot() if self.remote else 'local'
         self.receiver = None
@@ -71,10 +80,10 @@ class Ledger:
         if not self.remote:
             return dispatch(self.folder / 'decisions.sqlite', step, message)
         data = encode({'sender': self.sender, 'message': message})
-        path = self.folder / f'ledger-{step}.json'
+        path = self.folder / f'ledger-{self.prefix}{step}.json'
         persist(path, data)
         relay('publish', path)
-        ack = self.folder / f'decided-{step}.json'
+        ack = self.folder / f'decided-{self.prefix}{step}.json'
         relay('receive', ack)
         response = json.loads(ack.read_bytes())
         require(response['request'] == digest(data) and response['receiver'] != self.sender,

@@ -7,11 +7,12 @@ import jakarta.persistence.EntityManagerFactory;
 import org.egovframe.rte.psl.data.jpa.crud.Employee;
 import org.egovframe.rte.psl.data.jpa.crud.EmployeeRepository;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
-import org.springframework.orm.jpa.JpaTransactionManager;
+import org.hibernate.Session;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.orm.jpa.SharedEntityManagerCreator;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.IOException;
 import java.net.HttpURLConnection;
@@ -37,6 +38,7 @@ public final class LiveStore {
     private final Map<String, CountDownLatch> publishing = new ConcurrentHashMap<>();
     private final boolean ship = Boolean.parseBoolean(System.getenv("JAKARTA_SHIP_EVENTS"));
     private final String recorder = System.getenv("JAKARTA_RECORDER_PORT");
+    private final boolean quorum = Boolean.parseBoolean(System.getenv("JAKARTA_QUORUM"));
     private final boolean checkHolds = recorder != null || Boolean.parseBoolean(System.getenv("JAKARTA_CHECK_HOLDS"));
 
     private static final class Unconfirmed extends RuntimeException {
@@ -85,7 +87,13 @@ public final class LiveStore {
         store.manager.createNativeQuery("INSERT INTO probe_commit (op_key,employee_id,revision,row_image) "
                 + "VALUES (?1,?2,?3,?4)").setParameter(1, key).setParameter(2, id)
                 .setParameter(3, previous.intValue() + 1).setParameter(4, image).executeUpdate();
-        record("prepare", path, image);
+        if (quorum) {
+            String payload = id + ":" + (previous.intValue() + 1) + ":" + image;
+            store.manager.unwrap(Session.class).doWork(connection ->
+                    PreparedDataSource.participant(connection).onPrepared(() -> record("prepare", path, payload)));
+        } else {
+            record("prepare", path, image);
+        }
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
@@ -95,7 +103,76 @@ public final class LiveStore {
         });
     }
 
-    private record Store(EmployeeRepository employees, EntityManager manager, TransactionTemplate transactions) {
+    @EnableTransactionManagement
+    static class TransactionConfig {
+    }
+
+    class Store {
+        private final EmployeeRepository employees;
+        private final EntityManager manager;
+
+        Store(EmployeeRepository employees, EntityManager manager) {
+            this.employees = employees;
+            this.manager = manager;
+        }
+
+        @Transactional
+        public Registration register(Database database, String[] parts, String path, String gate, boolean read) {
+            String key = parts[2];
+            boolean edit = recorder != null && parts.length == 5;
+            if (quorum && !read) {
+                manager.unwrap(Session.class).doWork(connection -> PreparedDataSource.participant(connection).begin(key));
+            }
+            Employee existing = lookup(edit ? parts[3] : key);
+            if (read) {
+                return new Registration(existing, false);
+            }
+            if (checkHolds && !manager.createNativeQuery("SELECT op_key FROM probe_hold WHERE op_key=?1")
+                    .setParameter(1, key).getResultList().isEmpty()) {
+                throw new Unconfirmed("held", null);
+            }
+            if (recorder != null) {
+                var proofs = manager.createNativeQuery("SELECT employee_id,confirmed FROM probe_commit "
+                        + "WHERE op_key=?1").setParameter(1, key).getResultList();
+                if (!proofs.isEmpty()) {
+                    Object[] proof = (Object[]) proofs.get(0);
+                    if (existing != null && ((Number) proof[0]).intValue() == existing.getId()
+                            && ((Number) proof[1]).intValue() == 1) {
+                        return new Registration(existing, true);
+                    }
+                    throw new Unconfirmed("existing", null);
+                }
+                if (edit != (existing != null)) {
+                    throw new Unconfirmed("target", null);
+                }
+            } else if (existing != null) {
+                return new Registration(existing, false);
+            }
+            if ("durable".equals(gate)) {
+                employees.findById(1).orElseThrow().setDept("보관 후 수정");
+                employees.softDeleteById(5);
+            }
+            if (edit) {
+                existing.setDept(parts[4]);
+            }
+            Employee saved = employees.saveAndFlush(edit ? existing : new Employee(key, "연속성"));
+            if (recorder != null) {
+                protect(this, database, path, key, saved);
+            }
+            if (quorum && "rollback".equals(gate)) {
+                throw new Unconfirmed("rollback", null);
+            }
+            if (ship) {
+                manager.createNativeQuery("insert into probe_outbox select * from crud_employee where id = ?1")
+                        .setParameter(1, saved.getId()).executeUpdate();
+            }
+            if ("drain".equals(gate)) {
+                hold(path, drain);
+            } else if ("before".equals(gate)) {
+                hold(path, crash);
+            }
+            return new Registration(saved, false);
+        }
         Employee lookup(String key) {
             var rows = manager.createQuery("select e from Employee e where e.name = :key", Employee.class)
                     .setParameter("key", key).getResultList();
@@ -110,13 +187,13 @@ public final class LiveStore {
         for (Database db : Database.values()) {
             var context = new AnnotationConfigApplicationContext();
             context.registerBean(MigrationIT.JpaConfig.class, () -> new MigrationIT.JpaConfig(db, actor, false));
+            context.register(TransactionConfig.class);
+            context.registerBean(Store.class, () -> new Store(context.getBean(EmployeeRepository.class),
+                    SharedEntityManagerCreator.createSharedEntityManager(context.getBean(EntityManagerFactory.class))));
             context.refresh();
             context.registerShutdownHook();
-            var employees = context.getBean(EmployeeRepository.class);
-            employees.count();
-            stores.put(db, new Store(employees,
-                    SharedEntityManagerCreator.createSharedEntityManager(context.getBean(EntityManagerFactory.class)),
-                    new TransactionTemplate(context.getBean(JpaTransactionManager.class))));
+            context.getBean(EmployeeRepository.class).count();
+            stores.put(db, context.getBean(Store.class));
         }
     }
 
@@ -160,59 +237,10 @@ public final class LiveStore {
     }
 
     private void execute(HttpExchange exchange, Database database, String[] parts, String path) throws IOException {
-        Store store = stores.get(database);
-        String key = parts[2];
-        boolean edit = recorder != null && parts.length == 5;
         String gate = exchange.getRequestURI().getQuery();
         try {
-            Registration result = store.transactions.execute(status -> {
-                Employee existing = store.lookup(edit ? parts[3] : key);
-                if (exchange.getRequestMethod().equals("GET")) {
-                    return new Registration(existing, false);
-                }
-                if (checkHolds && !store.manager.createNativeQuery("SELECT op_key FROM probe_hold WHERE op_key=?1")
-                        .setParameter(1, key).getResultList().isEmpty()) {
-                    throw new Unconfirmed("held", null);
-                }
-                if (recorder != null) {
-                    var proofs = store.manager.createNativeQuery("SELECT employee_id,confirmed FROM probe_commit "
-                            + "WHERE op_key=?1").setParameter(1, key).getResultList();
-                    if (!proofs.isEmpty()) {
-                        Object[] proof = (Object[]) proofs.get(0);
-                        if (existing != null && ((Number) proof[0]).intValue() == existing.getId()
-                                && ((Number) proof[1]).intValue() == 1) {
-                            return new Registration(existing, true);
-                        }
-                        throw new Unconfirmed("existing", null);
-                    }
-                    if (edit != (existing != null)) {
-                        throw new Unconfirmed("target", null);
-                    }
-                } else if (existing != null) {
-                    return new Registration(existing, false);
-                }
-                if ("durable".equals(gate)) {
-                    store.employees.findById(1).orElseThrow().setDept("보관 후 수정");
-                    store.employees.softDeleteById(5);
-                }
-                if (edit) {
-                    existing.setDept(parts[4]);
-                }
-                Employee saved = store.employees.saveAndFlush(edit ? existing : new Employee(key, "연속성"));
-                if (recorder != null) {
-                    protect(store, database, path, key, saved);
-                }
-                if (ship) {
-                    store.manager.createNativeQuery("insert into probe_outbox select * from crud_employee where id = ?1")
-                            .setParameter(1, saved.getId()).executeUpdate();
-                }
-                if ("drain".equals(gate)) {
-                    hold(path, drain);
-                } else if ("before".equals(gate)) {
-                    hold(path, crash);
-                }
-                return new Registration(saved, false);
-            });
+            Registration result = stores.get(database).register(database, parts, path, gate,
+                    exchange.getRequestMethod().equals("GET"));
             Employee row = result.row();
             if ("publish".equals(gate)) {
                 CountDownLatch receipt = new CountDownLatch(1);
