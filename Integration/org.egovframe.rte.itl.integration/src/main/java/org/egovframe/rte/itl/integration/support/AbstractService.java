@@ -258,6 +258,20 @@ class MessageSender extends Thread {
         return responseMessage;
     }
 
+    /**
+     * 요청을 전송한다. 전송 중 예외가 발생하면 이 Thread 에서 사라지지 않도록 실패 응답 메시지로 바꾼다.
+     */
+    private EgovIntegrationMessage send() {
+        try {
+            return service.doSend(requestMessage);
+        } catch (RuntimeException e) {
+            LOGGER.error("Integration service '{}' failed while sending a request", service.getId(), e);
+            EgovIntegrationMessageHeader responseHeader = new SimpleMessageHeader(requestMessage.getHeader());
+            responseHeader.setResultCode(ResultCode.FAIL_IN_SENDING_REQUEST);
+            return new SimpleMessage(responseHeader);
+        }
+    }
+
     @Override
     public void run() {
         LOGGER.debug("### MessageSender run() MessageSender just Start");
@@ -277,7 +291,7 @@ class MessageSender extends Thread {
             }
 
             LOGGER.debug("### MessageSender run() Send and Receive Messages");
-            responseMessage = service.doSend(requestMessage);
+            responseMessage = send();
 
             if (callback != null) {
                 LOGGER.debug("### MessageSender run() Notify to callback");

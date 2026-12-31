@@ -5,11 +5,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 
+import org.egovframe.rte.itl.integration.EgovIntegrationMessage;
+import org.egovframe.rte.itl.integration.EgovIntegrationMessageHeader.ResultCode;
 import org.egovframe.rte.itl.integration.message.simple.SimpleMessage;
 import org.egovframe.rte.itl.integration.message.simple.SimpleMessageHeader;
 import org.egovframe.rte.itl.integration.message.typed.TypedMap;
 import org.egovframe.rte.itl.integration.metadata.RecordTypeDefinition;
 import org.egovframe.rte.itl.integration.metadata.RecordTypeFieldDefinition;
+import org.egovframe.rte.itl.integration.support.AbstractService;
 import org.egovframe.rte.itl.integration.type.NoSuchTypeException;
 import org.egovframe.rte.itl.integration.type.RecordType;
 import org.egovframe.rte.itl.integration.type.support.TypeLoaderUsingMetadata;
@@ -107,6 +110,40 @@ class DataIntegrationTest {
         } finally {
             jdbc.execute("drop table message_fields");
         }
+    }
+
+    @Test
+    void providerFailureIsReturnedThroughTheChannelAndCanBeRetried() {
+        var service = new AbstractService("parcel", 5000) {
+            @Override
+            public EgovIntegrationMessage createRequestMessage() {
+                return new SimpleMessage(new SimpleMessageHeader());
+            }
+
+            @Override
+            protected EgovIntegrationMessage doSend(EgovIntegrationMessage request) {
+                var parcel = parcels.findById((Long) request.getBody().get("id")).orElseThrow();
+                return new SimpleMessage(request.getHeader(), Map.of("name", parcel.name));
+            }
+        };
+        var input = new DirectChannel();
+        var output = new QueueChannel(1);
+        input.subscribe(message -> output.send(MessageBuilder.withPayload(service.sendSync((SimpleMessage) message.getPayload()))
+                .copyHeaders(message.getHeaders()).build()));
+        var header = new SimpleMessageHeader();
+        header.setIntegrationId("parcel-1");
+
+        var missing = new SimpleMessage(header, Map.of("id", -1L));
+        assertThat(input.send(MessageBuilder.withPayload(missing).setHeader("correlationId", "r9").build())).isTrue();
+        var failure = output.receive(1000);
+        assertThat(failure.getHeaders().get("correlationId")).isEqualTo("r9");
+        var failed = (EgovIntegrationMessage) failure.getPayload();
+        assertThat(failed.getHeader().getResultCode()).isEqualTo(ResultCode.FAIL_IN_SENDING_REQUEST);
+        assertThat(failed.getHeader().getIntegrationId()).isEqualTo("parcel-1");
+
+        var parcel = parcels.saveAndFlush(new Parcel("부산"));
+        assertThat(input.send(MessageBuilder.withPayload(new SimpleMessage(header, Map.of("id", parcel.id))).build())).isTrue();
+        assertThat(((EgovIntegrationMessage) output.receive(1000).getPayload()).getBody()).containsExactlyEntriesOf(Map.of("name", "부산"));
     }
 
     private RecordTypeDefinition messageType(String id) {
