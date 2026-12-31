@@ -10,7 +10,7 @@ import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.SQLException;
 
-/** Test-only bridge for one unpooled Hibernate connection per local JPA transaction. */
+/** Test-only bridge for one pooled Hibernate connection per local JPA transaction. */
 final class PreparedDataSource extends DelegatingDataSource {
     private final boolean postgres;
 

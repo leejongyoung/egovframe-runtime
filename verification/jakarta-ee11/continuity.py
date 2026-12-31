@@ -60,20 +60,23 @@ def gateway(backend):
             thread.join()
 
 
+def java(reports):
+    # Reuse the exact JDK and test classpath that verified the corresponding DB mapping.
+    suite = ET.parse(reports / 'TEST-probe.jpa.MigrationIT.xml')
+    props = {item.get('name'): item.get('value') for item in suite.findall('./properties/property')}
+    return [Path(props['java.home']) / 'bin/java', '-cp', props['java.class.path']]
+
+
 @contextmanager
 def worker(root, env, actor, log_name=None):
-    # Reuse the exact JDK and test classpath that verified the corresponding DB mapping.
     reports = root / ('target/migrate-reports' if actor == 'NEW' else 'legacy/target/seed-reports')
     if actor == 'TAKEOVER':
         reports = root / 'legacy/target/rebuild-reports'
-    suite = ET.parse(reports / 'TEST-probe.jpa.MigrationIT.xml')
-    props = {item.get('name'): item.get('value') for item in suite.findall('./properties/property')}
     log_dir = reports if actor == 'TAKEOVER' else root / 'target'
     log = log_dir / f'worker-{log_name or actor}.log'
     with tempfile.TemporaryDirectory() as folder, log.open('w') as output:
         ready = Path(folder) / 'port'
-        command = [Path(props['java.home']) / 'bin/java', '-cp', props['java.class.path'],
-                   'probe.jpa.LiveStore', actor, ready]
+        command = [*java(reports), 'probe.jpa.LiveStore', actor, ready]
         with subprocess.Popen(command, env=env, stdout=output, stderr=subprocess.STDOUT) as process:
             try:
                 deadline = time.monotonic() + 90

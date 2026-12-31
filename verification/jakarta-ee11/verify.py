@@ -17,7 +17,9 @@ from continuity import verify_continuity
 from disaster import archive_and_lose
 from durable import verify_durable
 from election import elect_writer
+from hosts import verify_hosts
 from native_recovery import verify_native
+from pooled import verify_pooled
 from quorum_jpa import verify_quorum
 from replication import verify_promotion
 
@@ -177,6 +179,8 @@ def package(maven, java17):
     verify_native(ROOT, databases, IMAGES, cutover)
     verify_durable(ROOT, databases, cutover)
     verify_quorum(ROOT, databases, cutover)
+    verify_hosts(ROOT, databases, cutover)
+    verify_pooled(ROOT, databases, cutover)
 
     for phase in ('seed', 'recover', 'resume'):
         folder = f'{phase}-reports'

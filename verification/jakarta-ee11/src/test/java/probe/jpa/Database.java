@@ -1,5 +1,6 @@
 package probe.jpa;
 
+import org.apache.commons.dbcp2.BasicDataSource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import javax.sql.DataSource;
@@ -24,7 +25,15 @@ public enum Database {
         int port = Integer.parseInt(System.getenv(prefix + "_PORT"));
         String password = Objects.requireNonNull(System.getenv(prefix + "_PASSWORD"), prefix + "_PASSWORD");
         String url = "jdbc:" + name().toLowerCase(Locale.ROOT) + "://127.0.0.1:" + port + "/jakarta_probe";
-        DataSource source = new DriverManagerDataSource(url, "probe", password);
-        return Boolean.parseBoolean(System.getenv("JAKARTA_QUORUM")) ? new PreparedDataSource(source, this) : source;
+        if (!Boolean.parseBoolean(System.getenv("JAKARTA_QUORUM"))) {
+            return new DriverManagerDataSource(url, "probe", password);
+        }
+        // A prepared participant leaves its session, so the pool must be able to reuse that connection.
+        BasicDataSource pool = new BasicDataSource();
+        pool.setUrl(url);
+        pool.setUsername("probe");
+        pool.setPassword(password);
+        pool.setMaxTotal(2);
+        return new PreparedDataSource(pool, this);
     }
 }

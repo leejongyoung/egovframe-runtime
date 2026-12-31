@@ -12,7 +12,11 @@ if (mode === 'publish') {
   // Either host can still be queued at startup. Never extend an in-flight transaction.
   const initial = ['segment-0.json', 'sync-ready.json', 'synced-ready.json', 'ledger-open.json',
     'sync-ledger-book-prepare.json', 'ledger-quorum-start.json'].includes(basename(file))
-  const deadline = Date.now() + (initial ? 840000 : 80000)
+  // A decision host idles between requests, and the arm64 one starts long before its first.
+  // Its acknowledgements (hosted-*) keep the short limit.
+  const idle = basename(file).match(/^host-\w+-(\d+)\.json$/)
+  const limit = idle ? (idle[1] === '0' ? 2100000 : 600000) : initial ? 840000 : 80000
+  const deadline = Date.now() + limit
   while (true) {
     try {
       const { artifact } = await client.getArtifact(name)
@@ -23,7 +27,7 @@ if (mode === 'publish') {
       if (!(error instanceof ArtifactNotFoundError)) throw error
     }
     if (Date.now() >= deadline) throw new Error(`Missing log delivery: ${name}`)
-    await delay(initial ? 5000 : 1000)
+    await delay(initial || idle?.[1] === '0' ? 5000 : 1000)
   }
 } else {
   throw new Error('Expected publish or receive')

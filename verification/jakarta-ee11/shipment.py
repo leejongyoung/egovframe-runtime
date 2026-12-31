@@ -138,7 +138,9 @@ def receive():
 
 
 if __name__ == '__main__':
+    import hosts
     from ledger import serve
 
     receive()
     serve(Path('incoming-log'))
+    hosts.serve('x64', Path('incoming-log'))

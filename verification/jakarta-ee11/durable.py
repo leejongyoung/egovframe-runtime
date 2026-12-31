@@ -13,6 +13,7 @@ import secrets
 from threading import Thread
 
 from continuity import call, request, require, worker, write
+import hosts
 from ledger import KEYS
 from ledger_recovery import verify_ledger
 from reconciliation import (RevisionOrderError, acknowledge, claim, compare, create_witnesses, encode, inspect_pending,
@@ -114,6 +115,7 @@ def receive(channel):
         persist(ack, encode(result))
         relay('publish', ack, channel)
     persist(root / 'report.json', encode(report))
+    hosts.serve('mac', root, channel)
 
 
 class Recorder:

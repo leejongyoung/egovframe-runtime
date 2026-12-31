@@ -6,11 +6,34 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  witness:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Prepare log transport
+        run: |
+          npm install --prefix "$RUNNER_TEMP/shipment" --ignore-scripts --no-audit --no-fund @actions/artifact@6.3.1
+          cp verification/jakarta-ee11/relay.mjs "$RUNNER_TEMP/shipment/"
+      - name: Persist decisions on arm64
+        uses: actions/github-script@v8
+        with:
+          script: |
+            await exec.exec('python3', ['verification/jakarta-ee11/hosts.py'])
+      - uses: actions/upload-artifact@v6
+        with:
+          name: witness-receipts
+          path: witness/*/replica.json
+          if-no-files-found: error
   recorder:
     runs-on: macos-15-intel
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v6
@@ -28,7 +51,9 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: durable-receipts
-          path: recording/*/report.json
+          path: |
+            recording/*/report.json
+            recording/*/replica.json
           if-no-files-found: error
   receive:
     runs-on: ubuntu-latest
@@ -61,13 +86,16 @@ jobs:
             incoming-log/receipts.json
             incoming-log/ledger-report.json
             incoming-log/quorum-ledger-report.json
+            incoming-log/replica.json
             incoming-log/decisions.sqlite
           if-no-files-found: error
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       CHANNEL: log-${{ matrix.boot }}-jdk${{ matrix.java }}
+      PEER_JOB: receive (${{ matrix.java }}, ${{ matrix.boot }})
+      GH_TOKEN: ${{ github.token }}
     strategy:
       fail-fast: false
       matrix:
@@ -113,6 +141,8 @@ jobs:
             verification/jakarta-ee11/target/native-recovery.json
             verification/jakarta-ee11/target/durable.json
             verification/jakarta-ee11/target/quorum.json
+            verification/jakarta-ee11/target/hosts.json
+            verification/jakarta-ee11/target/pooled.json
             verification/jakarta-ee11/target/disaster.json
             verification/jakarta-ee11/target/vault/
             verification/jakarta-ee11/target/*.log

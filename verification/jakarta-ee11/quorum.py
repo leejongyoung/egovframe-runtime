@@ -4,14 +4,15 @@ import base64
 import json
 
 from continuity import require
-from election import bridge, cluster, ctl
+from election import bridge, cluster, ctl, start_member
 from reconciliation import encode, operation
 from replication import docker, wait_until
 from shipment import digest
 
 
-STEPS = ('start', 'insert', 'elect', 'change', 'recover', 'isolate', 'blocked', 'heal', 'resume', 'scan')
+STEPS = ('start', 'insert', 'elect', 'change', 'recover', 'isolate', 'blocked', 'heal', 'resume', 'scan', 'replace')
 PREFIX = '/jpa/decisions/'
+CANARY = '/jpa/replacement'
 
 
 def status(member):
@@ -41,9 +42,33 @@ def append(member, entry):
     return 'duplicate' if result.stdout.splitlines()[-1] == value else 'conflict'
 
 
+def roster(member):
+    result = ctl(member, 'member', 'list', '--write-out=json')
+    require(not result.returncode, result.stderr)
+    return {item['ID']: item for item in json.loads(result.stdout)['members']}
+
+
+def checked(member, *args):
+    result = ctl(member, *args)
+    require(not result.returncode, result.stderr)
+    return result.stdout
+
+
+def reconfigure(member, *args):
+    # etcd refuses membership changes until the remaining voters have been connected for a while.
+    def accepted():
+        result = ctl(member, 'member', *args)
+        require(not result.returncode or 'unhealthy cluster' in result.stderr, result.stderr)
+        return not result.returncode
+
+    wait_until('stable voters for reconfiguration', accepted)
+
+
 class Quorum:
     def __init__(self, stack):
-        self.members = cluster(stack, bridge(stack, internal=True))
+        self.stack = stack
+        self.network = bridge(stack, internal=True)
+        self.members = cluster(stack, self.network)
         self.live = dict(self.members)
         self.ids = {name: status(node)['header']['member_id'] for name, node in self.members.items()}
         require(len(set(self.ids.values())) == 3, 'Shared ledger member')
@@ -79,7 +104,58 @@ class Quorum:
         self.live[name] = member
         wait_until('restarted member', lambda: not ctl(member, 'endpoint', 'health').returncode)
 
+    def replace(self):
+        # The victim never returns: its process, container and data volume are destroyed.
+        entries = self.converge()
+        lost = self.leader
+        victim, lost_id = self.live.pop(lost), self.ids.pop(lost)
+        disk, = [m['Name'] for m in json.loads(docker('inspect', '-f', '{{json .Mounts}}', victim))
+                 if m['Destination'] == '/tmp/etcd']
+        docker('kill', '--signal=KILL', victim)
+        docker('rm', '-fv', victim)
+        require(not docker('ps', '-aq', '--filter', 'id=' + victim)
+                and disk not in docker('volume', 'ls', '-q').splitlines(), 'Lost member storage still exists')
+        self.elect()
+
+        # Remove before adding. A dead voter must not raise the majority while the newcomer is empty.
+        reconfigure(self.endpoint, 'remove', format(lost_id, 'x'))
+        name = 'spare'
+        reconfigure(self.endpoint, 'add', name, '--learner', f'--peer-urls=http://{name}:2380')
+        peers = {peer: f'http://{peer}:2380' for peer in (*self.live, name)}
+        new_id, = roster(self.endpoint).keys() - set(self.ids.values())
+        spare = start_member(self.stack, self.network, name, peers, 'existing')
+        wait_until('learner start', lambda: not ctl(spare, 'endpoint', 'status').returncode)
+        require(roster(self.endpoint)[new_id].get('isLearner') is True, 'Empty member could vote')
+        wait_until('learner catch-up', lambda: read(spare, local=True) == entries)
+        wait_until('learner promotion', lambda: not ctl(
+            self.endpoint, 'member', 'promote', format(new_id, 'x')).returncode)
+        self.live[name], self.ids[name] = spare, new_id
+        self.members[name] = spare
+        voters = roster(self.endpoint)
+        require(voters.keys() == set(self.ids.values()) and lost_id not in voters
+                and not any(item.get('isLearner') for item in voters.values()), 'Wrong voters after replacement')
+
+        # With one original voter down, every later agreement needs the replacement's vote.
+        self.elect()
+        absent = next(peer for peer in sorted(self.live) if peer != name)
+        docker('kill', '--signal=KILL', self.live.pop(absent))
+        joint = self.elect()
+        require(name in joint['members'] and len(joint['members']) == 2, 'Replacement not required')
+        checked(spare, 'put', CANARY, digest(encode(entries)))
+        require(append(spare, entries[0]) == 'duplicate'
+                and append(spare, dict(entries[0], outcome='rollback')) == 'conflict', 'Replacement lost history')
+        self.restart(absent)
+        result = self.elect()
+        require(self.converge() == entries, 'Replacement changed history')
+        canaries = {checked(node, 'get', '--print-value-only', '--consistency=s', CANARY).strip()
+                    for node in self.live.values()}
+        require(canaries == {digest(encode(entries))}, 'Write with the replacement was not replicated')
+        return dict(result, lost=lost, lost_id=format(lost_id, 'x'), new_id=format(new_id, 'x'), joint=joint,
+                    copies={peer: digest(encode(read(node, local=True))) for peer, node in self.live.items()})
+
     def exchange(self, step, message):
+        if step == 'replace':
+            return self.replace()
         if step == 'start':
             return self.elect()
         if step == 'elect':

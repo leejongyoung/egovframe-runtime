@@ -30,19 +30,28 @@ def ctl(member, *args, data=None):
                           text=True, input=data, capture_output=True, timeout=12)
 
 
+def discard(member):
+    # A drill may already have destroyed this member together with its volume.
+    if docker('ps', '-aq', '--filter', 'id=' + member):
+        docker('rm', '-fv', member)
+
+
+def start_member(stack, network, name, peers, state='new'):
+    initial = ','.join(f'{peer}={url}' for peer, url in peers.items())
+    member = docker('run', '-d', '--network', network, '--network-alias', name, '-v', '/tmp/etcd',
+                    ETCD, '/usr/local/bin/etcd', '--name', name, '--data-dir', '/tmp/etcd/data',
+                    '--initial-cluster', initial, '--initial-cluster-state', state,
+                    '--initial-cluster-token', network,
+                    '--initial-advertise-peer-urls', peers[name], '--listen-peer-urls', 'http://0.0.0.0:2380',
+                    '--listen-client-urls', 'http://127.0.0.1:2379',
+                    '--advertise-client-urls', 'http://127.0.0.1:2379')
+    stack.callback(discard, member)
+    return member
+
+
 def cluster(stack, network):
     peers = {name: f'http://{name}:2380' for name in ('east', 'west', 'witness')}
-    initial = ','.join(f'{name}={url}' for name, url in peers.items())
-    members = {}
-    for name, url in peers.items():
-        member = docker('run', '-d', '--network', network, '--network-alias', name,
-                        ETCD, '/usr/local/bin/etcd', '--name', name, '--data-dir', '/tmp/etcd',
-                        '--initial-cluster', initial, '--initial-cluster-token', network,
-                        '--initial-advertise-peer-urls', url, '--listen-peer-urls', 'http://0.0.0.0:2380',
-                        '--listen-client-urls', 'http://127.0.0.1:2379',
-                        '--advertise-client-urls', 'http://127.0.0.1:2379')
-        stack.callback(docker, 'rm', '-fv', member)
-        members[name] = member
+    members = {name: start_member(stack, network, name, peers) for name in peers}
     for member in members.values():
         wait_until('etcd quorum bootstrap', lambda: ctl(member, 'endpoint', 'health').returncode == 0)
     return members

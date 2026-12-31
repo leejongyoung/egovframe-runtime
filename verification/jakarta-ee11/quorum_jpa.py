@@ -9,7 +9,8 @@ from durable import ENGINES, batch, connect_bridge, release
 from ledger import Ledger
 from ledger_recovery import outstanding, resolve_prepared
 from quorum import Quorum
-from reconciliation import acknowledge, create_witnesses, encode, path_for, reject_duplicates, restore_revision
+from reconciliation import (acknowledge, create_witnesses, encode, operation, path_for, reject_duplicates,
+                            restore_revision)
 from replication import docker, volume
 from shipment import digest, persist
 
@@ -101,6 +102,36 @@ def exercise(root, env, dbs, channel, queue, pool):
     return report, exchange
 
 
+def rebuild(root, databases, cutover, entries, expected, recorder, label):
+    # Only the migration backup and the surviving decisions are inputs.
+    with databases() as (fresh, restored):
+        receipts, aborted = {}, []
+        for name, db in restored.items():
+            db.restore(cutover[name])
+            create_witnesses(db)
+            for entry in entries:
+                frame, decision = entry['frame'], entry['decision']
+                require(digest(encode(frame)) == decision['prepared'], 'Changed decision image')
+                path = path_for(frame, ENGINES[name])
+                if entry['outcome'] == 'rollback':
+                    db.run(db.client, f"INSERT INTO probe_hold VALUES ('{operation(frame)}');".encode())
+                    require(operation(frame).encode() not in db.rows(), 'Aborted write restored')
+                    aborted.append(path)
+                    continue
+                restore_revision(db, frame, decision)
+                target = frame['edit'].split('/')[1] if frame['edit'] else frame['key']
+                receipts[path] = f"{decision['ids'][name]}:{target}:NEW"
+            require(digest(db.rows()) == expected[name], 'Replay mismatch')
+        with worker(root, dict(fresh, JAKARTA_RECORDER_PORT=recorder), 'NEW', label + '-retry') as (_, port):
+            reject_duplicates(port, receipts, restored, len(receipts) // len(restored))
+            for path in aborted:
+                require(call(port, 'POST', path, expected=503) == 'held', 'Abort bypassed')
+        with worker(root, fresh, 'OLD', label + '-legacy') as (_, port):
+            for path, receipt in receipts.items():
+                if path.count('/') == 2:
+                    require(call(port, 'GET', path) == receipt, 'Legacy JPA read failed')
+
+
 def verify_quorum(root, databases, cutover):
     folder = root / 'target/quorum'
     folder.mkdir()
@@ -125,31 +156,12 @@ def verify_quorum(root, databases, cutover):
         require([e['outcome'] for e in entries] == ['commit', 'commit', 'rollback', 'commit']
                 and entries[:3] == report['heal']['entries'] and digest(encode(entries[3])) == report['resume']['digest'],
                 'Replicated decisions changed')
-        with databases() as (fresh, restored):
-            receipts = {}
-            for name, db in restored.items():
-                db.restore(cutover[name])
-                create_witnesses(db)
-                for entry in entries:
-                    frame, decision = entry['frame'], entry['decision']
-                    require(digest(encode(frame)) == decision['prepared'], 'Changed quorum image')
-                    if entry['outcome'] == 'rollback':
-                        db.run(db.client, b"INSERT INTO probe_hold VALUES ('sync-minority');")
-                        continue
-                    restore_revision(db, frame, decision)
-                    path = path_for(frame, ENGINES[name])
-                    target = frame['edit'].split('/')[1] if frame['edit'] else frame['key']
-                    receipts[path] = f"{decision['ids'][name]}:{target}:NEW"
-                require(digest(db.rows()) == expected[name] and b'sync-minority' not in db.rows(), 'Replay mismatch')
-            guarded = dict(fresh, JAKARTA_RECORDER_PORT=env['JAKARTA_RECORDER_PORT'])
-            with worker(root, guarded, 'NEW', 'quorum-retry') as (_, port):
-                reject_duplicates(port, receipts, restored, 3)
-                for engine in ENGINES.values():
-                    require(call(port, 'POST', f'/{engine}/sync-minority', expected=503) == 'held', 'Abort bypassed')
-            with worker(root, fresh, 'OLD', 'quorum-legacy') as (_, port):
-                for path, receipt in receipts.items():
-                    if path.count('/') == 2:
-                        require(call(port, 'GET', path) == receipt, 'Legacy JPA read failed')
+        # The databases are rebuilt from decisions read back after a permanent member replacement.
+        replaced = exchange('replace')
+        require(replaced['new_id'] != replaced['lost_id'] and replaced['lost'] not in replaced['copies']
+                and len(replaced['copies']) == 3 and set(replaced['copies'].values()) == set(final['copies'].values()),
+                'Replacement member disagrees')
+        rebuild(root, databases, cutover, entries, expected, env['JAKARTA_RECORDER_PORT'], 'quorum')
         report.update(remote=remote, lost_volumes=len(volumes), final_rows=expected)
         if remote:
             report.update(sender=channel.sender, receiver=channel.receiver)
