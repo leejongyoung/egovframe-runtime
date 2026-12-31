@@ -93,7 +93,7 @@ IMAGES = ('postgres:17.6-alpine', 'mysql:8.0.46', 'mariadb:11.4.14')
 
 
 @contextmanager
-def databases(*, replicated=False, network='bridge', images=IMAGES, logs=None):
+def databases(*, replicated=False, network='bridge', images=IMAGES, logs=None, prepared=False):
     # Publish only loopback ports; never pass a caller-supplied JDBC URL to Hibernate.
     env = os.environ.copy()
     instances = {}
@@ -107,7 +107,7 @@ def databases(*, replicated=False, network='bridge', images=IMAGES, logs=None):
             if engine == 'postgres':
                 port = 5432
                 settings['POSTGRES_DB'] = 'jakarta_probe'
-                args = []
+                args = ['-c', 'max_prepared_transactions=10'] if prepared else []
                 if logs:
                     settings['POSTGRES_INITDB_WALDIR'] = '/journal'
                     args.extend(['-c', 'wal_keep_size=256MB'])

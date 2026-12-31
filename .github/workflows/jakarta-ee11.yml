@@ -32,7 +32,7 @@ jobs:
           if-no-files-found: error
   receive:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -49,7 +49,7 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/shipment" --ignore-scripts --no-audit --no-fund @actions/artifact@6.3.1
           cp verification/jakarta-ee11/relay.mjs "$RUNNER_TEMP/shipment/"
-      - name: Receive and replay live segments
+      - name: Receive live segments and persist independent transaction decisions
         uses: actions/github-script@v8
         with:
           script: |
@@ -57,7 +57,10 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: received-${{ matrix.boot }}-jdk${{ matrix.java }}
-          path: incoming-log/receipts.json
+          path: |
+            incoming-log/receipts.json
+            incoming-log/ledger-report.json
+            incoming-log/decisions.sqlite
           if-no-files-found: error
   verify:
     runs-on: ubuntu-latest

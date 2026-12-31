@@ -138,4 +138,7 @@ def receive():
 
 
 if __name__ == '__main__':
+    from ledger import serve
+
     receive()
+    serve(Path('incoming-log'))

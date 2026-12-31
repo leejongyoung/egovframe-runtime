@@ -13,6 +13,8 @@ import secrets
 from threading import Thread
 
 from continuity import call, request, require, worker, write
+from ledger import KEYS
+from ledger_recovery import verify_ledger
 from reconciliation import (RevisionOrderError, acknowledge, claim, compare, create_witnesses, encode, inspect_pending,
                             operation, path_for, pending, recover, reject_duplicates, restore_revision)
 from replication import configure, docker, promote_if_fenced, start_replica, volume, wait_until
@@ -61,6 +63,9 @@ def replay(folder):
 
 
 def dispatch(folder, step, data):
+    if step in ('ledger-live', 'ledger-images'):
+        keys = KEYS[:2] if step == 'ledger-live' else KEYS
+        return {'images': [json.loads((folder / f'ledger-{key}-prepare').read_bytes()) for key in keys]}
     if step in ('scan', 'restart'):
         return {'pending': pending(folder)}
     if step == 'repair':
@@ -84,7 +89,12 @@ def receive(channel):
             steps.append(key + '-commit')
     steps.extend(['scan', 'restart', 'repair', 'rescan', 'replay'])
     steps.extend(key + '-prepare' for key in LOST)
-    for step in [*steps, 'loss']:
+    steps.append('loss')
+    for key in KEYS:
+        steps.append(f'ledger-{key}-prepare')
+        if key == 'void':
+            steps.append('ledger-live')
+    for step in [*steps, 'ledger-images']:
         path = root / f'sync-{step}.json'
         relay('receive', path, channel)
         data = path.read_bytes()
@@ -130,7 +140,7 @@ class Recorder:
             result = dispatch(self.folder, step, data)
         if 'records' in result:
             self.report[step] = digest(encode(result['records']))
-        elif step not in ('ready', 'scan', 'restart', 'repair'):
+        elif step not in ('ready', 'scan', 'restart', 'repair', 'ledger-live', 'ledger-images'):
             self.report['receipts'][step] = result
         return result
 
@@ -410,6 +420,7 @@ def verify_durable(root, databases, cutover):
     verify_loss(root, databases, recorder, baseline, approved)
     recorder.report['evidence_loss']['lost_disks'] = len(loss_disks)
     recorder.report.update(lost_disks=len(disks), confirmed_recovered=approved, reconciled=repaired)
+    verify_ledger(root, databases, cutover, recorder, ENGINES, connect_bridge)
     persist(root / 'target/durable.json', encode(recorder.report))
 
 
