@@ -1,5 +1,6 @@
 """FDL Security와 보안 스타터를 지정한 Boot 버전으로 빌드하고 실행 결과를 확인합니다."""
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -20,6 +21,14 @@ VERSIONS = {
               'spring.batch': '6.0.7', 'junit': '6.0.3', 'micrometer': '1.17.4', 'micrometer.tracing': '1.7.4'},
     '4.2.1': {'spring.framework': '7.1.1', 'spring.security': '7.2.1', 'spring.integration': '7.2.1',
               'spring.batch': '6.1.1', 'junit': '6.1.3', 'micrometer': '1.18.1', 'micrometer.tracing': '1.8.1'},
+}
+
+
+# 드라이버는 배포 의존성에 넣지 않고 테스트 클래스패스에만 추가합니다.
+DRIVERS = {
+    'mysql': 'com.mysql:mysql-connector-j:26.7.0',
+    'mariadb': 'org.mariadb.jdbc:mariadb-java-client:3.5.8',
+    'postgresql': 'org.postgresql:postgresql:42.7.11',
 }
 
 
@@ -47,6 +56,29 @@ def check(module, sources, versions):
     print(f"{sources.name}: JDK {properties['java.version']}, {len(suites)} classes, {len(cases)} passed", flush=True)
 
 
+def check_databases(module, name, run):
+    """SECURITY_JDBC_URLS의 DB마다 트랜잭션·동시 재적재 테스트를 다시 실행합니다."""
+    for url in os.environ.get('SECURITY_JDBC_URLS', '').split():
+        database = url.split(':')[1]
+        driver = DRIVERS[database]
+        artifact, version = driver.split(':')[1:]
+        with tempfile.TemporaryDirectory() as directory:
+            maven(directory, '-q', 'org.apache.maven.plugins:maven-dependency-plugin:3.9.0:copy',
+                  f'-Dartifact={driver}', f'-DoutputDirectory={directory}')
+            report = next((module / 'target/surefire-reports').glob('TEST-*.ReloadTransactionTest.xml'))
+            report.unlink()
+            run('-Dtest=ReloadTransactionTest', '-Dsurefire.failIfNoSpecifiedTests=false',
+                f'-Dsecurity.jdbc.url={url}', f"-Dsecurity.jdbc.username={os.environ['SECURITY_JDBC_USERNAME']}",
+                f"-Dsecurity.jdbc.password={os.environ['SECURITY_JDBC_PASSWORD']}",
+                f'-Dmaven.test.additionalClasspath={directory}/{artifact}-{version}.jar', 'test')
+        suite = ET.parse(report).getroot()
+        used = {p.get('value') for p in suite.findall('properties/property') if p.get('name') == 'security.jdbc.url'}
+        counts = {key: int(suite.get(key)) for key in ('tests', 'failures', 'errors', 'skipped')}
+        if used != {url} or not counts['tests'] or counts['failures'] + counts['errors'] + counts['skipped']:
+            raise SystemExit(f'{name}: {database} 실행 결과가 올바르지 않습니다. {used} {counts}')
+        print(f"{name}: {database}, {counts['tests']} passed", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('boot', choices=VERSIONS)
@@ -55,18 +87,22 @@ def main():
     overrides = {**versions, 'spring.boot': boot, 'micrometer.egov': versions['micrometer'],
                  'micrometer.tracing.egov': versions['micrometer.tracing'],
                  'jakarta.servlet': '6.1.0', 'jakarta.annotation': '3.0.0', 'jackson': '2.21.9'}
-    maven(HERE, *(f'-D{name}.version={version}' for name, version in overrides.items()), 'clean', 'package')
+    options = [f'-D{name}.version={version}' for name, version in overrides.items()]
+    maven(HERE, *options, 'clean', 'package')
     check(FDL, FDL, versions)
+    check_databases(FDL, FDL.name, lambda *arguments: maven(HERE, *options, *arguments))
 
     source = ROOT / 'Boot' / STARTER
     if boot == '4.2.1':
         maven(source, 'clean', 'verify')
         check(source, source, versions)
+        check_databases(source, STARTER, lambda *arguments: maven(source, *arguments))
     else:
         with tempfile.TemporaryDirectory() as directory:
             module = baseline(Path(directory)) / STARTER
             maven(module, 'clean', 'verify')
             check(module, source, versions)
+            check_databases(module, STARTER, lambda *arguments: maven(module, *arguments))
 
 
 if __name__ == '__main__':

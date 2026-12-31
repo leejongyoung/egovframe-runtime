@@ -12,13 +12,46 @@ jobs:
   security:
     if: github.repository == 'leejongyoung/egovframe-runtime'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         boot: ['4.1.4', '4.2.1']
         java: ['17', '21', '25']
     name: Boot ${{ matrix.boot }} / JDK ${{ matrix.java }}
+    services:
+      mysql:
+        image: mysql:8.0.46
+        env:
+          MYSQL_DATABASE: security
+          MYSQL_USER: security
+          MYSQL_PASSWORD: security
+          MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "mysql -h127.0.0.1 -usecurity -psecurity security -e 'SELECT 1'"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+      mariadb:
+        image: mariadb:11.4.14
+        env:
+          MARIADB_DATABASE: security
+          MARIADB_USER: security
+          MARIADB_PASSWORD: security
+          MARIADB_RANDOM_ROOT_PASSWORD: 'yes'
+        ports: ['3307:3306']
+        options: >-
+          --health-cmd "mariadb -h127.0.0.1 -usecurity -psecurity security -e 'SELECT 1'"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+      postgres:
+        image: postgres:17.6-alpine
+        env:
+          POSTGRES_DB: security
+          POSTGRES_USER: security
+          POSTGRES_PASSWORD: security
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U security -d security"
+          --health-interval 5s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@v5
         with:
@@ -34,4 +67,11 @@ jobs:
             Boot/org.egovframe.boot.starter.security/pom.xml
             Foundation/org.egovframe.rte.fdl.security/pom.xml
       - name: Build and test security modules with release 17
+        env:
+          SECURITY_JDBC_URLS: >-
+            jdbc:mysql://127.0.0.1:3306/security?allowPublicKeyRetrieval=true&sslMode=DISABLED
+            jdbc:mariadb://127.0.0.1:3307/security
+            jdbc:postgresql://127.0.0.1:5432/security
+          SECURITY_JDBC_USERNAME: security
+          SECURITY_JDBC_PASSWORD: security
         run: python3 .github/security7/verify.py '${{ matrix.boot }}'
