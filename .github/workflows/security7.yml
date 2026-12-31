@@ -2,7 +2,7 @@ name: Spring Security 7
 
 on:
   push:
-    branches: [fix/security7-fdl-transactional-reload]
+    branches: ['fix/security7-*']
   workflow_dispatch:
 
 permissions:
