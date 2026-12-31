@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -30,6 +31,7 @@ import org.egovframe.rte.bat.core.operation.EgovJobExecutionPolicyLauncher;
 import org.egovframe.rte.bat.core.operation.lock.EgovJdbcResourceLock;
 import org.egovframe.rte.bat.core.operation.lock.EgovResourceLockException;
 import org.egovframe.rte.bat.core.operation.lock.EgovResourceLockStepListener;
+import org.egovframe.rte.bat.core.step.TaskletShellStep;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -79,6 +81,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 @SpringBootTest
 @Isolated
@@ -679,6 +682,30 @@ class Batch6Test {
         assertThat(resumed.getStatus()).isEqualTo(BatchStatus.COMPLETED);
         assertThat(jdbc.queryForList("select item from deliveries where day_id=7 order by item", Integer.class))
                 .containsExactly(1, 2, 3);
+    }
+
+    @Test
+    void restartShellStepAfterFailureWithLargeErrorOutput(@TempDir Path dir) throws Exception {
+        var script = dir.resolve("export.sh");
+        Files.writeString(script, "i=0\nwhile [ $i -lt 256 ]; do printf '%01023d\\n' $i >&2; i=$((i+1)); done\nexit 1\n");
+        var shell = new TaskletShellStep();
+        shell.setShellScript("sh " + script);
+        shell.setEncoding("UTF-8");
+        var record = new StepBuilder("record", repository).tasklet((contribution, context) -> {
+            jdbc.update("insert into deliveries values (16, 1)");
+            return RepeatStatus.FINISHED;
+        }, transactions).build();
+        var job = new JobBuilder("shellExport", repository).start(record)
+                .next(new StepBuilder("shell", repository).tasklet(shell, transactions).build()).build();
+        var params = parameters(16);
+        var failed = assertTimeoutPreemptively(Duration.ofSeconds(30), () -> policy.run(job, params));
+        assertThat(failed.getStatus()).isEqualTo(BatchStatus.FAILED);
+
+        Files.writeString(script, "exit 0\n");
+        var resumed = policy.run(job, params);
+        assertThat(resumed.getJobInstanceId()).isEqualTo(failed.getJobInstanceId());
+        assertThat(resumed.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(jdbc.queryForList("select item from deliveries where day_id=16", Integer.class)).containsExactly(1);
     }
 
     @Test
