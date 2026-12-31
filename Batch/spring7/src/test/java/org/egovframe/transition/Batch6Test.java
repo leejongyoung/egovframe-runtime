@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -18,6 +19,10 @@ import org.egovframe.rte.bat.core.item.file.EgovFlatFileByteReader;
 import org.egovframe.rte.bat.core.item.file.EgovIndexFileReader;
 import org.egovframe.rte.bat.core.item.file.EgovIndexFileWriter;
 import org.egovframe.rte.bat.core.item.file.mapping.EgovByteLineMapper;
+import org.egovframe.rte.bat.core.item.file.mapping.EgovDefaultLineMapper;
+import org.egovframe.rte.bat.core.item.file.mapping.EgovObjectMapper;
+import org.egovframe.rte.bat.core.item.file.transform.EgovDelimitedLineTokenizer;
+import org.egovframe.rte.bat.core.item.file.transform.EgovLineTokenizer;
 import org.egovframe.rte.bat.core.operation.EgovBatchSummaryListener;
 import org.egovframe.rte.bat.core.operation.EgovJobExecutionPolicyLauncher;
 import org.egovframe.rte.bat.core.operation.lock.EgovJdbcResourceLock;
@@ -485,6 +490,55 @@ class Batch6Test {
                 })
                 .writer(writer).build();
         return new JobBuilder("indexedExport", repository).start(step).build();
+    }
+
+    public static class Delivery {
+        // 두 Step이 행마다 객체를 모두 만든 뒤 나머지 필드를 설정하도록 맞춥니다.
+        private static final CyclicBarrier BOTH_CREATED = new CyclicBarrier(2);
+        private int day;
+        private int item;
+
+        public void setDay(int day) throws Exception {
+            this.day = day;
+            BOTH_CREATED.await(10, TimeUnit.SECONDS);
+        }
+
+        public void setItem(int item) { this.item = item; }
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void parallelImportsWithSharedMapperKeepEveryRow() throws Exception {
+        var objects = new EgovObjectMapper<Delivery>();
+        objects.setType(Delivery.class);
+        objects.setNames(new String[] {"day", "item"});
+        objects.afterPropertiesSet();
+        var mapper = new EgovDefaultLineMapper<Delivery>();
+        mapper.setLineTokenizer((EgovLineTokenizer) new EgovDelimitedLineTokenizer());
+        mapper.setObjectMapper(objects);
+        mapper.afterPropertiesSet();
+
+        try (var executor = new SimpleAsyncTaskExecutor()) {
+            var split = new FlowBuilder<SimpleFlow>("imports").split(executor)
+                    .add(importFlow("importSeoul", "13,1\n13,2\n13,3\n", mapper),
+                            importFlow("importBusan", "13,4\n13,5\n13,6\n", mapper)).build();
+            var job = new JobBuilder("sharedMapperImport", repository).start(split).end().build();
+            assertThat(policy.run(job, parameters(13)).getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        }
+        assertThat(jdbc.queryForList("select item from deliveries where day_id=13 order by item", Integer.class))
+                .containsExactly(1, 2, 3, 4, 5, 6);
+    }
+
+    private SimpleFlow importFlow(String name, String rows, EgovDefaultLineMapper<Delivery> mapper) {
+        var reader = new FlatFileItemReader<>(new ByteArrayResource(rows.getBytes(StandardCharsets.US_ASCII)), mapper);
+        var step = new StepBuilder(name, repository).<Delivery, Delivery>chunk(1)
+                .transactionManager(transactions).reader(reader)
+                .writer(chunk -> {
+                    for (var row : chunk) {
+                        jdbc.update("insert into deliveries values (?, ?)", row.day, row.item);
+                    }
+                }).build();
+        return new FlowBuilder<SimpleFlow>(name + "Flow").start(step).build();
     }
 
     @Test
