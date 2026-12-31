@@ -16,6 +16,7 @@ import javax.sql.DataSource;
 import org.egovframe.rte.bat.core.item.composite.reader.EgovCompositeCursorReader;
 import org.egovframe.rte.bat.core.item.file.EgovFlatFileByteReader;
 import org.egovframe.rte.bat.core.item.file.EgovIndexFileReader;
+import org.egovframe.rte.bat.core.item.file.EgovIndexFileWriter;
 import org.egovframe.rte.bat.core.item.file.mapping.EgovByteLineMapper;
 import org.egovframe.rte.bat.core.operation.EgovBatchSummaryListener;
 import org.egovframe.rte.bat.core.operation.EgovJobExecutionPolicyLauncher;
@@ -48,14 +49,18 @@ import org.springframework.batch.infrastructure.item.ItemStreamException;
 import org.springframework.batch.infrastructure.item.ItemStreamReader;
 import org.springframework.batch.infrastructure.item.ItemStreamWriter;
 import org.springframework.batch.infrastructure.item.database.JdbcCursorItemReader;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
 import org.springframework.batch.infrastructure.item.file.mapping.DefaultLineMapper;
+import org.springframework.batch.infrastructure.item.file.mapping.PassThroughLineMapper;
 import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineTokenizer;
+import org.springframework.batch.infrastructure.item.file.transform.PassThroughLineAggregator;
 import org.springframework.batch.infrastructure.repeat.RepeatStatus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootVersion;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.SpringVersion;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.core.io.InputStreamResource;
@@ -432,6 +437,54 @@ class Batch6Test {
                     }
                 }).build();
         return new JobBuilder("indexedSales", repository).start(step).build();
+    }
+
+    @Test
+    void restartIndexedOutputInTheSameFile(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("sales_NDX_20261230090000.csv"), "old\n");
+        var params = parameters(11);
+        var failed = policy.run(indexedExport(dir, true), params);
+        assertThat(failed.getStatus()).isEqualTo(BatchStatus.FAILED);
+        Path output = dir.resolve("sales_NDX_20261230090001.csv");
+        assertThat(output).hasContent("1");
+
+        Path newer = Files.writeString(dir.resolve("sales_NDX_20261231090000.csv"), "7\n8\n9\n");
+        Path backup = Files.move(output, dir.resolve("output.bak"));
+        var missing = policy.run(indexedExport(dir, false), params);
+        assertThat(missing.getStatus()).isEqualTo(BatchStatus.FAILED);
+        assertThat(output).doesNotExist();
+
+        Files.move(backup, output);
+        var resumed = policy.run(indexedExport(dir, false), params);
+        assertThat(resumed.getJobInstanceId()).isEqualTo(failed.getJobInstanceId());
+        assertThat(resumed.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(Files.readAllLines(output)).containsExactly("1", "2", "3");
+        assertThat(Files.readAllLines(newer)).containsExactly("7", "8", "9");
+
+        var fresh = policy.run(indexedExport(dir, false), parameters(12));
+        assertThat(fresh.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(Files.readAllLines(dir.resolve("sales_NDX_20261231090001.csv"))).containsExactly("1", "2", "3");
+        try (var files = Files.list(dir)) {
+            assertThat(files).hasSize(4);
+        }
+    }
+
+    private Job indexedExport(Path dir, boolean interrupt) {
+        var writer = new EgovIndexFileWriter<String>();
+        writer.setLineAggregator(new PassThroughLineAggregator<>());
+        writer.setIndexResource(dir + "/sales_NDX(+1).csv");
+        var step = new StepBuilder("exportSales", repository).<String, String>chunk(1)
+                .transactionManager(transactions)
+                .reader(new FlatFileItemReader<>(new ByteArrayResource("1\n2\n3\n".getBytes(StandardCharsets.US_ASCII)),
+                        new PassThroughLineMapper()))
+                .processor(item -> {
+                    if (interrupt && item.equals("2")) {
+                        throw new IllegalStateException("두 번째 행 처리 중 실패");
+                    }
+                    return item;
+                })
+                .writer(writer).build();
+        return new JobBuilder("indexedExport", repository).start(step).build();
     }
 
     @Test
