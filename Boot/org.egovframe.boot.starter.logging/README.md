@@ -14,6 +14,7 @@
 ## 2. 주요 기능
 
 - **요청 로깅(기본 on)**: 매 요청의 method, URI, 응답 상태, 처리 시간을 `org.egovframe.boot.logging.access` 로거로 기록. 별도 설정 없이 의존성만 추가하면 동작
+  - 비동기 요청(`Callable`, `DeferredResult`, `SseEmitter` 등)은 응답이 완료된 뒤 최종 상태와 전체 처리 시간을 한 번 기록
   - 클라이언트가 보낸 method/URI에 개행 문자(CR/LF)가 포함되어 있으면 `_`로 치환한 뒤 기록해 로그 위조(Log Injection, CWE-117)를 방지
 - **트레이스 상관관계 표시(기본 off, 선택 기능)**: `trace.enabled=true`로 켜면 [Micrometer Tracing](https://micrometer.io/docs/tracing) `Tracer` 빈이 있을 때(예: `micrometer-tracing-bridge-otel` 연동) 실제 traceId/spanId를, 없으면 요청 단위로 생성한 대체 ID를 MDC에 넣어 로그에 표시
 - **자동 로그 패턴 주입**: 트레이스 기능을 켰고 사용자가 `logging.pattern.correlation`을 직접 지정하지 않았다면, Spring Boot 기본 로깅(Logback) 패턴에 상관관계 표시를 자동으로 주입해 zero-config로 동작
@@ -94,7 +95,7 @@ org.egovframe.logging.trace.enabled=true
 | `trace.trace-id-key` | String | `traceId` | traceId를 담을 MDC 키 이름 |
 | `trace.span-id-key` | String | `spanId` | spanId를 담을 MDC 키 이름 |
 | `request.enabled` | boolean | `true` | 요청 로깅 on/off |
-| `request.exclude-patterns` | String | `/actuator/**` | 요청 로깅에서 제외할 Ant 스타일 경로 패턴(콤마로 구분) |
+| `request.exclude-patterns` | String | `/actuator/**` | 요청 로깅에서 제외할 Ant 스타일 경로 패턴(콤마로 구분). context path를 제외한 경로로 지정 |
 
 `trace.enabled=true`로 켜면 MDC 삽입과 `logging.pattern.correlation` 자동 주입이 함께 활성화되어 로그에 상관관계 정보가 표시됩니다. `request.enabled`와는 독립적으로 동작하므로 트레이스만 켜거나 요청 로깅만 꺼서 쓸 수도 있습니다.
 
@@ -148,10 +149,10 @@ org.egovframe.logging.trace.enabled=true
 
 | Bean 이름 | 등록 조건 | 필터 순서 | 설명 |
 |-----------|-----------|-----------|------|
-| `egovTraceLoggingFilter` | `trace.enabled=true` | `HIGHEST_PRECEDENCE` | 요청 처리 구간 동안 traceId/spanId를 MDC에 채우는 서블릿 필터 |
-| `egovRequestLoggingFilter` | `request.enabled=true`(기본) | `HIGHEST_PRECEDENCE + 1` | 요청/응답 정보를 access 로그로 남기는 서블릿 필터 |
+| `egovTraceLoggingFilter` | `trace.enabled=true` | `HIGHEST_PRECEDENCE + 2` | 요청 처리 구간 동안 traceId/spanId를 MDC에 채우는 서블릿 필터 |
+| `egovRequestLoggingFilter` | `request.enabled=true`(기본) | `HIGHEST_PRECEDENCE + 3` | 요청/응답 정보를 access 로그로 남기는 서블릿 필터 |
 
-두 Bean 모두 `FilterRegistrationBean` 으로 등록되며, `enabled=false` 이면 어느 것도 등록되지 않습니다. 트레이스 로그 패턴 자동 주입은 `EnvironmentPostProcessor`(`META-INF/spring.factories`)로 Environment 준비 단계에서 수행됩니다.
+두 필터는 현재 Span을 조회할 수 있도록 Spring Boot의 `ServerHttpObservationFilter`(`HIGHEST_PRECEDENCE + 1`) 안에서 실행됩니다. 두 Bean 모두 `FilterRegistrationBean` 으로 등록되며, `enabled=false` 이면 어느 것도 등록되지 않습니다. 트레이스 로그 패턴 자동 주입은 `EnvironmentPostProcessor`(`META-INF/spring.factories`)로 Environment 준비 단계에서 수행됩니다.
 
 ## 8. 패키지 구성
 

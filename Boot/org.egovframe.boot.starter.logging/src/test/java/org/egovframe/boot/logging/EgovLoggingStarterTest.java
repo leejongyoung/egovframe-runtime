@@ -58,6 +58,7 @@ class EgovLoggingStarterTest {
                 @Override
                 protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException {
                     response.setHeader("X-Trace-Id", MDC.get("requestTrace"));
+                    // Tomcat 은 예외가 전파되면 설정된 상태와 무관하게 500 으로 응답
                     response.setStatus(503);
                     throw new ServletException("unavailable");
                 }
@@ -69,7 +70,7 @@ class EgovLoggingStarterTest {
             String traceId = response.getHeader("X-Trace-Id");
             assertThat(traceId).isNotBlank();
             assertThat(output.getOut().lines()).anyMatch(line ->
-                    line.contains("[" + traceId + ",]") && line.contains("GET /records - status=503"));
+                    line.contains("[" + traceId + ",]") && line.contains("GET /records - status=500"));
             assertThat(MDC.get("requestTrace")).isNull();
             assertThat(MDC.get("requestSpan")).isNull();
         }

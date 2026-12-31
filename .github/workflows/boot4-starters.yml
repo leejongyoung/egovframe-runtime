@@ -28,6 +28,9 @@ jobs:
             Parent/*/pom.xml
             Boot/**/pom.xml
       - run: python3 Boot/verify.py ${{ matrix.boot }}
+        env:
+          # Maven Resolver의 기본 재시도 대상(429, 503)에 502를 추가합니다.
+          MAVEN_ARGS: -Daether.connector.http.retryHandler.serviceUnavailable=429,502,503
       - uses: actions/upload-artifact@v6
         with:
           name: boot-${{ matrix.boot }}-jdk-${{ matrix.java }}
