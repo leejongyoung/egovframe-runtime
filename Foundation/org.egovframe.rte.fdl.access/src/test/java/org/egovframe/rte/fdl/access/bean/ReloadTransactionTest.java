@@ -9,15 +9,16 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import javax.sql.DataSource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -26,25 +27,30 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** 트랜잭션과 동시 재적재에서 마지막으로 확정된 사용자 권한과 URL 롤만 적용하는지 확인합니다. */
+/**
+ * 트랜잭션과 동시 재적재에서 마지막으로 확정된 사용자 권한과 URL 롤만 적용하는지 확인합니다.
+ * security.jdbc.url·username·password를 지정하면 메모리 DB 대신 해당 DB에서 실행합니다.
+ */
 class ReloadTransactionTest {
 
-    private EmbeddedDatabase database;
-    private JdbcTemplate jdbc;
-    private TransactionTemplate transaction;
+    private static final String URL = System.getProperty("security.jdbc.url", "jdbc:hsqldb:mem:access-reload;hsqldb.tx=mvcc");
+    private static final String USERNAME = System.getProperty("security.jdbc.username", "sa");
+    private static final String PASSWORD = System.getProperty("security.jdbc.password", "");
+
+    private final DataSource database = new DriverManagerDataSource(URL, USERNAME, PASSWORD);
+    private final JdbcTemplate jdbc = new JdbcTemplate(database);
+    private final TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(database));
     private EgovAccessDao dao;
     private EgovAccessServiceImpl service;
     private AuthorityResourceMetadata metadata;
 
     @BeforeEach
     void loadUserPolicy() throws Exception {
-        database = new EmbeddedDatabaseBuilder().generateUniqueName(true).setType(EmbeddedDatabaseType.HSQL).build();
-        jdbc = new JdbcTemplate(database);
+        dropTables();
         jdbc.execute("CREATE TABLE user_authority (userid VARCHAR(20), authority VARCHAR(20))");
         jdbc.execute("CREATE TABLE url_role (url VARCHAR(20), authority VARCHAR(20))");
         jdbc.update("INSERT INTO user_authority VALUES ('member', 'ROLE_USER')");
         jdbc.update("INSERT INTO url_role VALUES ('/admin.do', 'ROLE_ADMIN')");
-        transaction = new TransactionTemplate(new DataSourceTransactionManager(database));
 
         dao = new EgovAccessDao();
         dao.setDataSource(database);
@@ -61,7 +67,12 @@ class ReloadTransactionTest {
     @AfterEach
     void resetPolicy() {
         new AuthorityResourceMetadata(new ArrayList<>(), new ArrayList<>());
-        database.shutdown();
+        dropTables();
+    }
+
+    private void dropTables() {
+        jdbc.execute("DROP TABLE IF EXISTS user_authority");
+        jdbc.execute("DROP TABLE IF EXISTS url_role");
     }
 
     @Test
@@ -86,6 +97,22 @@ class ReloadTransactionTest {
         });
 
         assertPolicy("ROLE_MANAGER", "ROLE_MANAGER");
+    }
+
+    /** 트랜잭션이 이전 스냅샷을 읽었어도 커밋 후에는 다른 연결에서 확정한 권한까지 조회해야 합니다. */
+    @Test
+    void policyCommittedByAnotherConnectionIsVisibleAfterRepeatableRead() {
+        transaction.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        transaction.executeWithoutResult(status -> {
+            assertEquals("ROLE_ADMIN", jdbc.queryForObject("SELECT authority FROM url_role", String.class));
+            CompletableFuture.runAsync(() -> jdbc.update("UPDATE url_role SET authority = 'ROLE_AUDITOR'"))
+                    .orTimeout(10, TimeUnit.SECONDS).join();
+            assertEquals("ROLE_ADMIN", jdbc.queryForObject("SELECT authority FROM url_role", String.class));
+            jdbc.update("UPDATE user_authority SET authority = 'ROLE_AUDITOR'");
+            reload();
+        });
+
+        assertPolicy("ROLE_AUDITOR", "ROLE_AUDITOR");
     }
 
     @Test

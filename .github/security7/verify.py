@@ -60,8 +60,8 @@ def check(module, sources, versions):
     print(f"{sources.name}: JDK {properties['java.version']}, {len(suites)} classes, {len(cases)} passed", flush=True)
 
 
-def check_databases(module, name, run):
-    """SECURITY_JDBC_URLS의 DB마다 트랜잭션·동시 재적재 테스트를 다시 실행합니다."""
+def check_databases(modules, run):
+    """SECURITY_JDBC_URLS의 DB마다 모듈별 트랜잭션·동시 재적재 테스트를 다시 실행합니다."""
     for url in os.environ.get('SECURITY_JDBC_URLS', '').split():
         database = url.split(':')[1]
         driver = DRIVERS[database]
@@ -69,18 +69,21 @@ def check_databases(module, name, run):
         with tempfile.TemporaryDirectory() as directory:
             maven(directory, '-q', 'org.apache.maven.plugins:maven-dependency-plugin:3.9.0:copy',
                   f'-Dartifact={driver}', f'-DoutputDirectory={directory}')
-            report = next((module / 'target/surefire-reports').glob('TEST-*.ReloadTransactionTest.xml'))
-            report.unlink()
+            reports = {name: next((module / 'target/surefire-reports').glob('TEST-*.ReloadTransactionTest.xml'))
+                       for name, module in modules.items()}
+            for report in reports.values():
+                report.unlink()
             run('-Dtest=ReloadTransactionTest', '-Dsurefire.failIfNoSpecifiedTests=false',
                 f'-Dsecurity.jdbc.url={url}', f"-Dsecurity.jdbc.username={os.environ['SECURITY_JDBC_USERNAME']}",
                 f"-Dsecurity.jdbc.password={os.environ['SECURITY_JDBC_PASSWORD']}",
                 f'-Dmaven.test.additionalClasspath={directory}/{artifact}-{version}.jar', 'test')
-        suite = ET.parse(report).getroot()
-        used = {p.get('value') for p in suite.findall('properties/property') if p.get('name') == 'security.jdbc.url'}
-        counts = {key: int(suite.get(key)) for key in ('tests', 'failures', 'errors', 'skipped')}
-        if used != {url} or not counts['tests'] or counts['failures'] + counts['errors'] + counts['skipped']:
-            raise SystemExit(f'{name}: {database} 실행 결과가 올바르지 않습니다. {used} {counts}')
-        print(f"{name}: {database}, {counts['tests']} passed", flush=True)
+        for name, report in reports.items():
+            suite = ET.parse(report).getroot()
+            used = {p.get('value') for p in suite.findall('properties/property') if p.get('name') == 'security.jdbc.url'}
+            counts = {key: int(suite.get(key)) for key in ('tests', 'failures', 'errors', 'skipped')}
+            if used != {url} or not counts['tests'] or counts['failures'] + counts['errors'] + counts['skipped']:
+                raise SystemExit(f'{name}: {database} 실행 결과가 올바르지 않습니다. {used} {counts}')
+            print(f"{name}: {database}, {counts['tests']} passed", flush=True)
 
 
 def main():
@@ -95,19 +98,19 @@ def main():
     maven(HERE, *options, 'clean', 'package')
     check(ACCESS, ACCESS, versions)
     check(FDL, FDL, versions)
-    check_databases(FDL, FDL.name, lambda *arguments: maven(HERE, *options, *arguments))
+    check_databases({ACCESS.name: ACCESS, FDL.name: FDL}, lambda *arguments: maven(HERE, *options, *arguments))
 
     source = ROOT / 'Boot' / STARTER
     if boot == '4.2.1':
         maven(source, 'clean', 'verify')
         check(source, source, versions)
-        check_databases(source, STARTER, lambda *arguments: maven(source, *arguments))
+        check_databases({STARTER: source}, lambda *arguments: maven(source, *arguments))
     else:
         with tempfile.TemporaryDirectory() as directory:
             module = baseline(Path(directory)) / STARTER
             maven(module, 'clean', 'verify')
             check(module, source, versions)
-            check_databases(module, STARTER, lambda *arguments: maven(module, *arguments))
+            check_databases({STARTER: module}, lambda *arguments: maven(module, *arguments))
 
 
 if __name__ == '__main__':
