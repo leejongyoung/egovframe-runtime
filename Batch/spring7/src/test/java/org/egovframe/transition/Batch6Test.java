@@ -6,7 +6,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.sql.Timestamp;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -16,6 +18,7 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import java.util.stream.IntStream;
 
 import javax.sql.DataSource;
@@ -25,7 +28,9 @@ import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.Configuration;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.egovframe.rte.bat.core.item.composite.reader.EgovCompositeCursorReader;
+import org.egovframe.rte.bat.core.item.database.EgovJdbcBatchItemWriter;
 import org.egovframe.rte.bat.core.item.database.EgovMyBatisBatchItemWriter;
+import org.egovframe.rte.bat.core.item.database.support.EgovMethodMapItemPreparedStatementSetter;
 import org.egovframe.rte.bat.core.item.file.EgovFlatFileByteReader;
 import org.egovframe.rte.bat.core.item.file.EgovIndexFileReader;
 import org.egovframe.rte.bat.core.item.file.EgovIndexFileWriter;
@@ -694,6 +699,53 @@ class Batch6Test {
         assertThat(resumed.getStatus()).isEqualTo(BatchStatus.COMPLETED);
         assertThat(jdbc.queryForList("select item from deliveries where day_id=7 order by item", Integer.class))
                 .containsExactly(1, 2, 3);
+    }
+
+    public record Receipt(Integer id, Long amount, Boolean paid, java.util.Date receivedAt, LocalDate dueDate) {
+        public Integer getId() { return id; }
+        public Long getAmount() { return amount; }
+        public Boolean getPaid() { return paid; }
+        public java.util.Date getReceivedAt() { return receivedAt; }
+        public LocalDate getDueDate() { return dueDate; }
+    }
+
+    @Test
+    void restartJdbcWriterWithNullableFields(@Autowired DataSource db) throws Exception {
+        jdbc.execute("create table receipts(id int primary key, amount bigint, paid boolean, received_at timestamp, due_date date)");
+        try {
+            var writer = new EgovJdbcBatchItemWriter<Receipt>();
+            writer.setDataSource(db);
+            writer.setSql("insert into receipts values (?, ?, ?, ?, ?)");
+            writer.setParams(new String[] {"id", "amount", "paid", "receivedAt", "dueDate"});
+            writer.setItemPreparedStatementSetter(new EgovMethodMapItemPreparedStatementSetter<>());
+            writer.afterPropertiesSet();
+            var received = Timestamp.valueOf("2026-12-31 10:20:30.123");
+            var interrupted = new AtomicBoolean();
+            Supplier<Job> receipts = () -> {
+                var reader = new FlatFileItemReader<>(new ByteArrayResource("1\n2\n3\n".getBytes(StandardCharsets.UTF_8)), new PassThroughLineMapper());
+                reader.setName("receipts");
+                var step = new StepBuilder("receipts", repository).<String, Receipt>chunk(1).transactionManager(transactions)
+                        .reader(reader).processor(line -> {
+                            int id = Integer.parseInt(line);
+                            if (id == 3 && interrupted.compareAndSet(false, true)) {
+                                throw new IllegalStateException("세 번째 행 처리 중 실패");
+                            }
+                            return id == 2 ? new Receipt(id, null, null, null, null)
+                                    : new Receipt(id, id * 3_000_000_000L, true, new java.util.Date(received.getTime()), LocalDate.of(2026, 12, 31));
+                        }).writer(writer).build();
+                return new JobBuilder("receipts", repository).start(step).build();
+            };
+            assertThat(policy.run(receipts.get(), parameters(18)).getStatus()).isEqualTo(BatchStatus.FAILED);
+            assertThat(jdbc.queryForList("select id from receipts order by id", Integer.class)).containsExactly(1, 2);
+            assertThat(policy.run(receipts.get(), parameters(18)).getStatus()).isEqualTo(BatchStatus.COMPLETED);
+            assertThat(jdbc.queryForList("select amount from receipts order by id", Long.class)).containsExactly(3_000_000_000L, null, 9_000_000_000L);
+            assertThat(jdbc.queryForList("select paid from receipts order by id", Boolean.class)).containsExactly(true, null, true);
+            assertThat(jdbc.queryForList("select received_at from receipts order by id", Timestamp.class)).containsExactly(received, null, received);
+            assertThat(jdbc.queryForList("select due_date from receipts order by id", java.sql.Date.class))
+                    .containsExactly(java.sql.Date.valueOf("2026-12-31"), null, java.sql.Date.valueOf("2026-12-31"));
+        } finally {
+            jdbc.execute("drop table receipts");
+        }
     }
 
     interface SalesMapper {
