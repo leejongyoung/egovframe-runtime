@@ -37,6 +37,7 @@ public final class LiveStore {
     private final Map<String, CountDownLatch> publishing = new ConcurrentHashMap<>();
     private final boolean ship = Boolean.parseBoolean(System.getenv("JAKARTA_SHIP_EVENTS"));
     private final String recorder = System.getenv("JAKARTA_RECORDER_PORT");
+    private final boolean checkHolds = recorder != null || Boolean.parseBoolean(System.getenv("JAKARTA_CHECK_HOLDS"));
 
     private static final class Unconfirmed extends RuntimeException {
         Unconfirmed(String phase, IOException cause) {
@@ -65,21 +66,25 @@ public final class LiveStore {
                 connection.disconnect();
             }
         } catch (IOException error) {
-            throw new Unconfirmed(phase, error);
+            // A failed receipt must not tell a retrying client whether the DB committed.
+            throw new Unconfirmed("unconfirmed", error);
         }
     }
 
-    private void protect(Store store, Database db, String path, Employee employee) {
+    private void protect(Store store, Database db, String path, String key, Employee employee) {
         int id = employee.getId();
-        // Rollback removes both the business row and the unique operation witness.
-        store.manager.createNativeQuery("INSERT INTO probe_commit (op_key, employee_id) VALUES (?1, ?2)")
-                .setParameter(1, employee.getName()).setParameter(2, id).executeUpdate();
-        // Use the inserting transaction's view, including DB-rounded audit timestamps.
+        // Capture the flushed revision, not the possibly newer row seen during recovery.
         String quote = db == Database.POSTGRESQL ? "quote_nullable" : "QUOTE";
         String columns = "id,name,dept,created_by,created_date,modified_by,modified_date,deleted_date";
         String values = quote + "(" + columns.replace(",", ")," + quote + "(") + ")";
         String image = store.manager.createNativeQuery("SELECT concat_ws(','," + values
                 + ") FROM crud_employee WHERE id = ?1").setParameter(1, id).getSingleResult().toString();
+        Number previous = (Number) store.manager.createNativeQuery(
+                "SELECT COALESCE(MAX(revision),0) FROM probe_commit WHERE employee_id=?1")
+                .setParameter(1, id).getSingleResult();
+        store.manager.createNativeQuery("INSERT INTO probe_commit (op_key,employee_id,revision,row_image) "
+                + "VALUES (?1,?2,?3,?4)").setParameter(1, key).setParameter(2, id)
+                .setParameter(3, previous.intValue() + 1).setParameter(4, image).executeUpdate();
         record("prepare", path, image);
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
@@ -147,38 +152,55 @@ public final class LiveStore {
                 return;
             }
             String[] parts = path.split("/");
-            execute(exchange, Database.valueOf(parts[1]), parts[2], path);
+            execute(exchange, Database.valueOf(parts[1]), parts, path);
         }
     }
 
     private record Registration(Employee row, boolean repeated) {
     }
 
-    private void execute(HttpExchange exchange, Database database, String key, String path) throws IOException {
+    private void execute(HttpExchange exchange, Database database, String[] parts, String path) throws IOException {
         Store store = stores.get(database);
+        String key = parts[2];
+        boolean edit = recorder != null && parts.length == 5;
         String gate = exchange.getRequestURI().getQuery();
         try {
             Registration result = store.transactions.execute(status -> {
-                Employee existing = store.lookup(key);
-                if (recorder != null && existing != null && exchange.getRequestMethod().equals("POST")) {
-                    var proof = store.manager.createNativeQuery("SELECT employee_id FROM probe_commit "
-                            + "WHERE op_key = ?1 AND employee_id = ?2 AND confirmed = 1")
-                            .setParameter(1, key).setParameter(2, existing.getId()).getResultList();
-                    if (proof.isEmpty()) {
+                Employee existing = store.lookup(edit ? parts[3] : key);
+                if (exchange.getRequestMethod().equals("GET")) {
+                    return new Registration(existing, false);
+                }
+                if (checkHolds && !store.manager.createNativeQuery("SELECT op_key FROM probe_hold WHERE op_key=?1")
+                        .setParameter(1, key).getResultList().isEmpty()) {
+                    throw new Unconfirmed("held", null);
+                }
+                if (recorder != null) {
+                    var proofs = store.manager.createNativeQuery("SELECT employee_id,confirmed FROM probe_commit "
+                            + "WHERE op_key=?1").setParameter(1, key).getResultList();
+                    if (!proofs.isEmpty()) {
+                        Object[] proof = (Object[]) proofs.get(0);
+                        if (existing != null && ((Number) proof[0]).intValue() == existing.getId()
+                                && ((Number) proof[1]).intValue() == 1) {
+                            return new Registration(existing, true);
+                        }
                         throw new Unconfirmed("existing", null);
                     }
-                    return new Registration(existing, true);
-                }
-                if (existing != null || exchange.getRequestMethod().equals("GET")) {
+                    if (edit != (existing != null)) {
+                        throw new Unconfirmed("target", null);
+                    }
+                } else if (existing != null) {
                     return new Registration(existing, false);
                 }
                 if ("durable".equals(gate)) {
                     store.employees.findById(1).orElseThrow().setDept("보관 후 수정");
                     store.employees.softDeleteById(5);
                 }
-                Employee saved = store.employees.saveAndFlush(new Employee(key, "연속성"));
+                if (edit) {
+                    existing.setDept(parts[4]);
+                }
+                Employee saved = store.employees.saveAndFlush(edit ? existing : new Employee(key, "연속성"));
                 if (recorder != null) {
-                    protect(store, database, path, saved);
+                    protect(store, database, path, key, saved);
                 }
                 if (ship) {
                     store.manager.createNativeQuery("insert into probe_outbox select * from crud_employee where id = ?1")
