@@ -4,11 +4,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import javax.sql.DataSource;
 
 import org.egovframe.rte.bat.core.operation.EgovBatchSummaryListener;
 import org.egovframe.rte.bat.core.operation.EgovJobExecutionPolicyLauncher;
+import org.egovframe.rte.bat.core.operation.lock.EgovJdbcResourceLock;
+import org.egovframe.rte.bat.core.operation.lock.EgovResourceLockException;
+import org.egovframe.rte.bat.core.operation.lock.EgovResourceLockStepListener;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -18,7 +23,9 @@ import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecution;
 import org.springframework.batch.core.job.JobInstance;
+import org.springframework.batch.core.job.builder.FlowBuilder;
 import org.springframework.batch.core.job.builder.JobBuilder;
+import org.springframework.batch.core.job.flow.support.SimpleFlow;
 import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.job.parameters.JobParametersBuilder;
 import org.springframework.batch.core.launch.JobExecutionAlreadyRunningException;
@@ -38,6 +45,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.SpringVersion;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -354,6 +362,55 @@ class Batch6Test {
                 .isInstanceOf(JobInstanceAlreadyCompleteException.class);
         assertThat(jdbc.queryForList("select item from deliveries where day_id=3 order by item", Integer.class))
                 .containsExactly(1, 2);
+    }
+
+    @Test
+    void restartOnlyTheStepDeniedTheSharedResource(@Autowired DataSource db) throws Exception {
+        jdbc.execute("create table step_resource_lock (resource_id varchar(200) primary key, "
+                + "owner_id varchar(200) not null, acquired_time timestamp not null)");
+        var lock = new EgovJdbcResourceLock(db, "step_resource_lock");
+        var attempts = new CountDownLatch(2);
+        var listener = new EgovResourceLockStepListener(lock, "deliveries") {
+            @Override
+            public void beforeStep(StepExecution execution) {
+                try {
+                    super.beforeStep(execution);
+                } finally {
+                    attempts.countDown();
+                }
+            }
+        };
+
+        try (var executor = new SimpleAsyncTaskExecutor()) {
+            var split = new FlowBuilder<SimpleFlow>("exports").split(executor)
+                    .add(exportFlow(1, listener, attempts), exportFlow(2, listener, attempts)).build();
+            var job = new JobBuilder("sharedExport", repository).start(split).build().build();
+            var params = parameters(6);
+            var failed = policy.run(job, params);
+            assertThat(failed.getStatus()).isEqualTo(BatchStatus.FAILED);
+            assertThat(failed.getAllFailureExceptions()).anyMatch(EgovResourceLockException.class::isInstance);
+            assertThat(jdbc.queryForList("select item from deliveries where day_id=6", Integer.class)).hasSize(1);
+            assertThat(lock.isLocked("deliveries")).isFalse();
+
+            var resumed = policy.run(job, params);
+            assertThat(resumed.getJobInstanceId()).isEqualTo(failed.getJobInstanceId());
+            assertThat(resumed.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+            assertThat(jdbc.queryForList("select item from deliveries where day_id=6 order by item", Integer.class))
+                    .containsExactly(1, 2);
+            assertThat(lock.isLocked("deliveries")).isFalse();
+        } finally {
+            jdbc.execute("drop table step_resource_lock");
+        }
+    }
+
+    private SimpleFlow exportFlow(int item, StepExecutionListener listener, CountDownLatch attempts) {
+        var step = new StepBuilder("export" + item, repository).tasklet((contribution, context) -> {
+            // 먼저 진입한 Step이 두 번째 획득 시도 전에 락을 해제하지 않도록 기다립니다.
+            assertThat(attempts.await(15, TimeUnit.SECONDS)).isTrue();
+            jdbc.update("insert into deliveries values (6, ?)", item);
+            return RepeatStatus.FINISHED;
+        }, transactions).listener(listener).build();
+        return new FlowBuilder<SimpleFlow>("flow" + item).start(step).build();
     }
 
     @Test

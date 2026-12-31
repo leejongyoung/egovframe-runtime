@@ -116,6 +116,41 @@ public class EgovJdbcResourceLockTest {
     }
 
     @Test
+    public void testSiblingStepCannotAcquireOrReleaseActiveLock() {
+        var job = new JobExecution(7L, new JobInstance(3L, "lockJob"), new JobParameters());
+        var first = new StepExecution(11L, "writer", job);
+        var second = new StepExecution(12L, "writer", job);
+        var lock = new EgovJdbcResourceLock(dataSource);
+        var listener = new EgovResourceLockStepListener(lock, "shared");
+
+        listener.beforeStep(first);
+        assertThrows(EgovResourceLockException.class, () -> listener.beforeStep(second));
+        listener.afterStep(second);
+        assertFalse(lock.tryAcquire("shared", "otherJob#9"));
+
+        listener.afterStep(first);
+        listener.beforeStep(second);
+        listener.afterStep(first);
+        assertTrue(lock.isLocked("shared"));
+        listener.afterStep(second);
+        assertFalse(lock.isLocked("shared"));
+    }
+
+    @Test
+    public void testStepsWithoutAssignedIdsAreDistinguishedByName() {
+        var job = new JobExecution(8L, new JobInstance(4L, "lockJob"), new JobParameters());
+        var first = new StepExecution("first", job);
+        var second = new StepExecution("second", job);
+        var listener = new EgovResourceLockStepListener(new EgovJdbcResourceLock(dataSource), "shared");
+
+        listener.beforeStep(first);
+        assertThrows(EgovResourceLockException.class, () -> listener.beforeStep(second));
+        listener.afterStep(first);
+        listener.beforeStep(second);
+        listener.afterStep(second);
+    }
+
+    @Test
     public void testStepListenerFailsFastWhenResourceIsHeldByAnotherExecution() {
         EgovJdbcResourceLock lock = new EgovJdbcResourceLock(dataSource);
         assertTrue(lock.tryAcquire("busy-resource", "otherJob#99"));
