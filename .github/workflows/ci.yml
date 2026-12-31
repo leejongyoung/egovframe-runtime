@@ -3,6 +3,11 @@ name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      macos_intel:
+        description: '표준 macOS Intel 러너 사용 (해제 시 arm64)'
+        type: boolean
+        default: true
   push:
     branches: [contribution]
   pull_request:
@@ -27,7 +32,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: &platforms
+          - ubuntu-latest
+          - ${{ (github.event_name != 'workflow_dispatch' || inputs.macos_intel) && 'macos-26-intel' || 'macos-latest' }}
+          - windows-latest
         java: ['17', '21', '25']
         distribution: [zulu, temurin, liberica, corretto, semeru]
     defaults:
@@ -123,7 +131,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: *platforms
         java: ['17', '21', '25']
     defaults:
       run:
