@@ -7,8 +7,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -44,6 +46,7 @@ import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.job.parameters.JobParametersBuilder;
 import org.springframework.batch.core.launch.JobExecutionAlreadyRunningException;
 import org.springframework.batch.core.launch.JobInstanceAlreadyCompleteException;
+import org.springframework.batch.core.launch.JobOperator;
 import org.springframework.batch.core.listener.StepExecutionListener;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.scope.context.StepSynchronizationManager;
@@ -676,6 +679,50 @@ class Batch6Test {
         assertThat(resumed.getStatus()).isEqualTo(BatchStatus.COMPLETED);
         assertThat(jdbc.queryForList("select item from deliveries where day_id=7 order by item", Integer.class))
                 .containsExactly(1, 2, 3);
+    }
+
+    @Test
+    void concurrentRestartRunsOnOneServerOnly(@Autowired DataSource db, @Autowired JobOperator operator) throws Exception {
+        jdbc.execute("create table launch_lock (resource_id varchar(200) primary key, "
+                + "owner_id varchar(200) not null, acquired_time timestamp not null)");
+        var params = parameters(15);
+        var failed = policy.run(dispatch(true), params);
+        assertThat(failed.getStatus()).isEqualTo(BatchStatus.FAILED);
+
+        // 두 서버가 모두 거부되거나 실행 중 조회를 통과한 뒤에 실행을 등록합니다.
+        var decided = new CountDownLatch(2);
+        Callable<Object> restart = () -> {
+            var server = new EgovJobExecutionPolicyLauncher((job, parameters) -> {
+                decided.countDown();
+                try {
+                    assertThat(decided.await(15, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                return operator.run(job, parameters);
+            }, repository);
+            server.setLaunchLock(new EgovJdbcResourceLock(db, "launch_lock"));
+            try {
+                return server.run(dispatch(false), params).getStatus();
+            } catch (JobExecutionAlreadyRunningException e) {
+                decided.countDown();
+                return "rejected";
+            }
+        };
+        var servers = Executors.newFixedThreadPool(2);
+        try {
+            var first = servers.submit(restart);
+            var second = servers.submit(restart);
+            assertThat(List.of(first.get(30, TimeUnit.SECONDS), second.get(30, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(BatchStatus.COMPLETED, "rejected");
+            assertThat(repository.getJobExecutions(failed.getJobInstance())).hasSize(2);
+            assertThat(jdbc.queryForList("select item from deliveries where day_id=15 order by item", Integer.class))
+                    .containsExactly(1, 2);
+            assertThat(jdbc.queryForObject("select count(*) from launch_lock", Integer.class)).isZero();
+        } finally {
+            servers.shutdownNow();
+            jdbc.execute("drop table launch_lock");
+        }
     }
 
     @Test
