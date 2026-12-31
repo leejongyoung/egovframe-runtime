@@ -39,6 +39,7 @@ import org.egovframe.rte.bat.core.item.file.mapping.EgovDefaultLineMapper;
 import org.egovframe.rte.bat.core.item.file.mapping.EgovObjectMapper;
 import org.egovframe.rte.bat.core.item.file.transform.EgovDelimitedLineTokenizer;
 import org.egovframe.rte.bat.core.item.file.transform.EgovLineTokenizer;
+import org.egovframe.rte.bat.core.launch.support.EgovBatchRunner;
 import org.egovframe.rte.bat.core.operation.EgovBatchSummaryListener;
 import org.egovframe.rte.bat.core.operation.EgovJobExecutionPolicyLauncher;
 import org.egovframe.rte.bat.core.operation.lock.EgovJdbcResourceLock;
@@ -54,6 +55,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
 import org.springframework.batch.core.BatchStatus;
+import org.springframework.batch.core.configuration.support.MapJobRegistry;
 import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecution;
 import org.springframework.batch.core.job.JobInstance;
@@ -64,7 +66,9 @@ import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.job.parameters.JobParametersBuilder;
 import org.springframework.batch.core.launch.JobExecutionAlreadyRunningException;
 import org.springframework.batch.core.launch.JobInstanceAlreadyCompleteException;
+import org.springframework.batch.core.launch.JobInstanceAlreadyExistsException;
 import org.springframework.batch.core.launch.JobOperator;
+import org.springframework.batch.core.launch.support.JobOperatorFactoryBean;
 import org.springframework.batch.core.listener.StepExecutionListener;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.scope.context.StepSynchronizationManager;
@@ -699,6 +703,47 @@ class Batch6Test {
         assertThat(resumed.getStatus()).isEqualTo(BatchStatus.COMPLETED);
         assertThat(jdbc.queryForList("select item from deliveries where day_id=7 order by item", Integer.class))
                 .containsExactly(1, 2, 3);
+    }
+
+    @Test
+    void runnerKeepsInstanceWhenOnlyTheOperatorChanges(@Autowired ApplicationContext context) throws Exception {
+        var interrupted = new AtomicBoolean();
+        var job = new JobBuilder("runnerSales", repository).start(new StepBuilder("sales", repository).tasklet((contribution, chunk) -> {
+            var checkpoint = contribution.getStepExecution().getExecutionContext();
+            int next = checkpoint.getInt("next", 1);
+            jdbc.update("insert into deliveries values (?, ?)",
+                    Long.valueOf(contribution.getStepExecution().getJobParameters().getString("day")), next);
+            if (next == 2 && interrupted.compareAndSet(false, true)) {
+                throw new IllegalStateException("두 번째 항목 커밋 전 실패");
+            }
+            checkpoint.putInt("next", next + 1);
+            return next == 2 ? RepeatStatus.FINISHED : RepeatStatus.CONTINUABLE;
+        }, transactions).build()).build();
+        var registry = new MapJobRegistry();
+        registry.register(job);
+        var factory = new JobOperatorFactoryBean();
+        factory.setApplicationContext(context);
+        factory.setJobRepository(repository);
+        factory.setTransactionManager(transactions);
+        factory.setJobRegistry(registry);
+        factory.afterPropertiesSet();
+        var runner = new EgovBatchRunner((JobOperator) factory.getObject(), repository, repository);
+
+        Long failed = runner.start("runnerSales", runner.convertJobParametersToString(salesParameters("kim")));
+        assertThat(runner.getJobExecution(failed).getStatus()).isEqualTo(BatchStatus.FAILED);
+        assertThatThrownBy(() -> runner.start("runnerSales", runner.convertJobParametersToString(salesParameters("lee"))))
+                .isInstanceOf(JobInstanceAlreadyExistsException.class);
+
+        var resumed = runner.getJobExecution(runner.restart(failed));
+        assertThat(resumed.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(resumed.getJobParameters().getString("operator")).isEqualTo("kim");
+        assertThatThrownBy(() -> runner.start("runnerSales", runner.convertJobParametersToString(salesParameters("lee"))))
+                .isInstanceOf(JobInstanceAlreadyExistsException.class);
+        assertThat(jdbc.queryForList("select item from deliveries where day_id=20 order by item", Integer.class)).containsExactly(1, 2);
+    }
+
+    private static JobParameters salesParameters(String operator) {
+        return new JobParametersBuilder().addLong("day", 20L).addString("operator", operator, false).toJobParameters();
     }
 
     public static class Registration {

@@ -169,7 +169,7 @@ public class EgovBatchRunner {
     }
 
     /**
-     * JobParamters를 String으로 변환한다.
+     * JobParamters를 String으로 변환한다. 식별용이 아닌 파라미터는 식별 여부를 함께 기록한다.
      *
      * @return String으로 변환된 JobParamters
      */
@@ -178,7 +178,9 @@ public class EgovBatchRunner {
         jobParameters.forEach(param -> {
             Object value = param.value();
             if (!ObjectUtils.isEmpty(value)) {
-                properties.setProperty(param.name(), value.toString());
+                // 식별 여부를 생략하면 식별 파라미터로 실행되므로, 식별용이 아니면 "값,타입,식별 여부" 형식으로 전달한다
+                properties.setProperty(param.name(), param.identifying()
+                        ? value.toString() : value + "," + String.class.getName() + ",false");
             }
         });
         return properties;
