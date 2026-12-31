@@ -95,6 +95,7 @@
       },
       "msa-edu/portal-service": {
         "org.egovframe.cloud.portalservice.api.attachment.dto.AttachmentTempSaveRequestDto": [
+          "silently ignores isDelete on Jackson 2",
           "unreadable"
         ],
         "org.egovframe.cloud.portalservice.api.menu.dto.MenuDnDRequestDto": [
@@ -117,6 +118,11 @@
   "jackson2-defaults": {
     "reordered": 0,
     "types": {
+      "msa-edu/portal-service": {
+        "org.egovframe.cloud.portalservice.api.attachment.dto.AttachmentTempSaveRequestDto": [
+          "silently ignores isDelete on both"
+        ]
+      },
       "msa-edu/user-service": {
         "org.egovframe.cloud.userservice.api.role.dto.AuthorizationUpdateRequestDto": [
           "unreadable"

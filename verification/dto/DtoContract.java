@@ -113,6 +113,7 @@ class DtoContract {
         if (known2 == null || known3 == null || !known2.equals(known3)) {
             System.out.printf("READ-PROPS %s only2=%s only3=%s%n", type.getName(), minus(known2, known3), minus(known3, known2));
         }
+        ignored(type);
         String[] empty = {outcome2(type, "{}"), outcome3(type, "{}")};
         if (!empty[0].equals(empty[1])) System.out.printf("READ-EMPTY %s %s -> %s%n", type.getName(), empty[0], empty[1]);
         Set<String> all = new TreeSet<>();
@@ -129,6 +130,42 @@ class DtoContract {
             String a = outcome2(type, tail), b = outcome3(type, tail);
             if (!a.equals(b)) System.out.printf("READ-DOC %s %s %s -> %s%n", type.getName(), tail, cut(a), cut(b));
         }
+    }
+
+    /** 필드와 같은 이름의 속성을 보내도 값이 들어가지 않는 필드입니다. 오류 없이 버려지므로 따로 찾습니다. */
+    static void ignored(Class<?> type) {
+        for (Class<?> k = type; k != null && app(k); k = k.getSuperclass()) {
+            for (Field f : k.getDeclaredFields()) {
+                String token = Modifier.isStatic(f.getModifiers()) || f.isAnnotationPresent(com.fasterxml.jackson.annotation.JsonIgnore.class)
+                        ? null : token(f.getType());
+                if (token == null) continue;
+                String json = "{\"" + f.getName() + "\":" + token + "}";
+                boolean two = set2(type, f, json), three = set3(type, f, json);
+                if (!two || !three) System.out.printf("IGNORED %s %s %s%n", type.getName(), f.getName(), two ? "Jackson 3" : three ? "Jackson 2" : "both");
+            }
+        }
+    }
+
+    static String token(Class<?> type) {
+        if (type == String.class) return "\"text\"";
+        if (type == boolean.class || type == Boolean.class) return "true";
+        if (type.isPrimitive() && type != char.class || Number.class.isAssignableFrom(type)) return "7";
+        return Collection.class.isAssignableFrom(type) ? "[]" : null;
+    }
+
+    // 읽기에 실패하면 400으로 드러나므로 조용히 버려진 경우로 보지 않습니다.
+    static boolean set2(Class<?> type, Field f, String json) {
+        try { return assigned(f, J2.readValue(json, type)); } catch (Exception | LinkageError e) { return true; }
+    }
+
+    static boolean set3(Class<?> type, Field f, String json) {
+        try { return assigned(f, J3.readValue(json, type)); } catch (Exception | LinkageError e) { return true; }
+    }
+
+    static boolean assigned(Field f, Object value) throws IllegalAccessException {
+        f.setAccessible(true);
+        Object v = f.get(value);
+        return v != null && !Boolean.FALSE.equals(v) && !"0".equals(v.toString()) && !"0.0".equals(v.toString());
     }
 
     static void write(Class<?> type) {

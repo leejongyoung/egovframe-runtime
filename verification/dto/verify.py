@@ -74,6 +74,9 @@ def summarize(output):
                 types[name].add(f'changed {prop} {token}')
         elif kind == 'READ-PROPS' and name not in unreadable:
             types[name].add('properties ' + rest.partition(' ')[2])
+        elif kind == 'IGNORED':
+            _, prop, versions = rest.split(' ', 2)
+            types[name].add(f'silently ignores {prop} on {versions}')
         elif kind in ('WRITE', 'SKIP', 'SKIP-WRITE', 'WRITE-BOTH-FAIL', 'COMPARE'):
             types[name].add(kind.lower() + ' ' + rest.partition(' ')[2])
     for name in unreadable:
