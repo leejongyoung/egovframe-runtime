@@ -1,5 +1,8 @@
 package org.egovframe.transition;
 
+import java.io.ByteArrayInputStream;
+import java.io.SequenceInputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -11,6 +14,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import javax.sql.DataSource;
 
 import org.egovframe.rte.bat.core.item.composite.reader.EgovCompositeCursorReader;
+import org.egovframe.rte.bat.core.item.file.EgovFlatFileByteReader;
+import org.egovframe.rte.bat.core.item.file.mapping.EgovByteLineMapper;
 import org.egovframe.rte.bat.core.operation.EgovBatchSummaryListener;
 import org.egovframe.rte.bat.core.operation.EgovJobExecutionPolicyLauncher;
 import org.egovframe.rte.bat.core.operation.lock.EgovJdbcResourceLock;
@@ -49,6 +54,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.SpringVersion;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -366,6 +372,48 @@ class Batch6Test {
                 .isInstanceOf(JobInstanceAlreadyCompleteException.class);
         assertThat(jdbc.queryForList("select item from deliveries where day_id=3 order by item", Integer.class))
                 .containsExactly(1, 2);
+    }
+
+    @Test
+    void restartByteRecordsWithDifferentInputBoundaries() throws Exception {
+        var params = parameters(8);
+        var failed = policy.run(byteRecords(2, true), params);
+        assertThat(failed.getStatus()).isEqualTo(BatchStatus.FAILED);
+        var checkpoint = repository.getLastStepExecution(failed.getJobInstance(), "importBytes").getExecutionContext();
+        assertThat(checkpoint.getInt("EgovFlatFileByteReader.read.count")).isEqualTo(1);
+        assertThat(jdbc.queryForList("select item from deliveries where day_id=8", Integer.class)).containsExactly(1);
+
+        var resumed = policy.run(byteRecords(1, false), params);
+        assertThat(resumed.getJobInstanceId()).isEqualTo(failed.getJobInstanceId());
+        assertThat(resumed.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(jdbc.queryForList("select item from deliveries where day_id=8 order by item", Integer.class))
+                .containsExactly(1, 2, 3);
+        assertThatThrownBy(() -> policy.run(byteRecords(3, false), params))
+                .isInstanceOf(JobInstanceAlreadyCompleteException.class);
+    }
+
+    private Job byteRecords(int split, boolean interrupt) {
+        byte[] data = "1\r\n2\r\n3".getBytes(StandardCharsets.US_ASCII);
+        var reader = new EgovFlatFileByteReader<Integer>();
+        reader.setLength(1);
+        reader.setResource(new InputStreamResource(new SequenceInputStream(
+                new ByteArrayInputStream(data, 0, split), new ByteArrayInputStream(data, split, data.length - split))));
+        reader.setLineMapper(new EgovByteLineMapper<>() {
+            @Override
+            public Integer mapLine(byte[] line, int lineNumber) {
+                return Integer.valueOf(new String(line, StandardCharsets.US_ASCII).strip());
+            }
+        });
+        var step = new StepBuilder("importBytes", repository).<Integer, Integer>chunk(1)
+                .transactionManager(transactions).reader(reader).writer(chunk -> {
+                    for (int item : chunk) {
+                        jdbc.update("insert into deliveries values (8, ?)", item);
+                        if (interrupt && item == 2) {
+                            throw new IllegalStateException("두 번째 행 커밋 전 실패");
+                        }
+                    }
+                }).build();
+        return new JobBuilder("byteRecords", repository).start(step).build();
     }
 
     @Test
