@@ -6,9 +6,11 @@ import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.sql.DataSource;
 
+import org.egovframe.rte.bat.core.item.composite.reader.EgovCompositeCursorReader;
 import org.egovframe.rte.bat.core.operation.EgovBatchSummaryListener;
 import org.egovframe.rte.bat.core.operation.EgovJobExecutionPolicyLauncher;
 import org.egovframe.rte.bat.core.operation.lock.EgovJdbcResourceLock;
@@ -36,8 +38,10 @@ import org.springframework.batch.core.scope.context.StepSynchronizationManager;
 import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.core.step.builder.StepBuilder;
 import org.springframework.batch.infrastructure.item.Chunk;
+import org.springframework.batch.infrastructure.item.ItemStreamException;
 import org.springframework.batch.infrastructure.item.ItemStreamReader;
 import org.springframework.batch.infrastructure.item.ItemStreamWriter;
+import org.springframework.batch.infrastructure.item.database.JdbcCursorItemReader;
 import org.springframework.batch.infrastructure.repeat.RepeatStatus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootVersion;
@@ -362,6 +366,58 @@ class Batch6Test {
                 .isInstanceOf(JobInstanceAlreadyCompleteException.class);
         assertThat(jdbc.queryForList("select item from deliveries where day_id=3 order by item", Integer.class))
                 .containsExactly(1, 2);
+    }
+
+    @Test
+    void restartCompositeCursorAfterWriteAndCloseFailures(@Autowired DataSource db) throws Exception {
+        String sql = "select n from generate_series(1, 3) as t(n) order by n";
+        var first = new JdbcCursorItemReader<Integer>(db, sql, (rs, row) -> rs.getInt(1)) {
+            private boolean fail = true;
+
+            @Override
+            public void close() {
+                super.close();
+                if (fail) {
+                    fail = false;
+                    throw new ItemStreamException("첫 커서 종료 실패");
+                }
+            }
+        };
+        var second = new JdbcCursorItemReader<Integer>(db, sql, (rs, row) -> rs.getInt(1));
+        first.setName("leftCursor");
+        second.setName("rightCursor");
+        var reader = new EgovCompositeCursorReader<Integer>();
+        reader.setItemReaderList(List.of(first, second));
+        reader.setReturnType("DATA");
+        reader.setItemsMapper(items -> {
+            assertThat(items[0]).isEqualTo(items[1]);
+            return (Integer) items[1];
+        });
+
+        var failWrite = new AtomicBoolean(true);
+        var step = new StepBuilder("copyRows", repository).<Integer, Integer>chunk(1)
+                .transactionManager(transactions).reader(reader).writer(chunk -> {
+                    for (int item : chunk) {
+                        jdbc.update("insert into deliveries values (7, ?)", item);
+                        if (item == 2 && failWrite.getAndSet(false)) {
+                            throw new IllegalStateException("두 번째 행 커밋 전 실패");
+                        }
+                    }
+                }).build();
+        var job = new JobBuilder("copyCursors", repository).start(step).build();
+        var params = parameters(7);
+        var failed = policy.run(job, params);
+        assertThat(failed.getStatus()).isEqualTo(BatchStatus.FAILED);
+        var checkpoint = repository.getLastStepExecution(failed.getJobInstance(), "copyRows").getExecutionContext();
+        assertThat(checkpoint.getInt("leftCursor.read.count")).isEqualTo(1);
+        assertThat(checkpoint.getInt("rightCursor.read.count")).isEqualTo(1);
+        assertThat(jdbc.queryForList("select item from deliveries where day_id=7", Integer.class)).containsExactly(1);
+
+        var resumed = policy.run(job, params);
+        assertThat(resumed.getJobInstanceId()).isEqualTo(failed.getJobInstanceId());
+        assertThat(resumed.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(jdbc.queryForList("select item from deliveries where day_id=7 order by item", Integer.class))
+                .containsExactly(1, 2, 3);
     }
 
     @Test
