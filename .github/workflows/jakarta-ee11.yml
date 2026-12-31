@@ -31,6 +31,7 @@ jobs:
           name: witness-receipts
           path: witness/*/replica.json
           if-no-files-found: error
+          overwrite: true
   recorder:
     runs-on: macos-15-intel
     timeout-minutes: 45
@@ -55,6 +56,7 @@ jobs:
             recording/*/report.json
             recording/*/replica.json
           if-no-files-found: error
+          overwrite: true
   receive:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -89,6 +91,7 @@ jobs:
             incoming-log/replica.json
             incoming-log/decisions.sqlite
           if-no-files-found: error
+          overwrite: true
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -132,6 +135,7 @@ jobs:
         if: always()
         with:
           name: jakarta-${{ matrix.boot }}-jdk${{ matrix.java }}
+          overwrite: true
           path: |
             verification/jakarta-ee11/target/*-reports/TEST-*.xml
             verification/jakarta-ee11/target/cases.txt
@@ -173,16 +177,19 @@ jobs:
           name: rebuilt-${{ matrix.boot }}-jdk${{ matrix.java }}
           path: verification/jakarta-ee11/target/rebuild-reports/
           if-no-files-found: error
+          overwrite: true
   compare:
     runs-on: ubuntu-latest
     needs: verify
     steps:
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: jakarta-*
-      - run: |
+      # Pattern downloads list at most 1,000 artifacts, and one run relays more than that.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
           for boot in 4.1.4 4.2.1; do
             for java in 17 21 25; do
-              diff -u jakarta-4.1.4-jdk17/cases.txt "jakarta-$boot-jdk$java/cases.txt"
+              name="jakarta-$boot-jdk$java"
+              gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "$name" -D "$name"
+              diff -u jakarta-4.1.4-jdk17/cases.txt "$name/cases.txt"
             done
           done
