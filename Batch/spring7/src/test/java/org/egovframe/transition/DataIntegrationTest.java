@@ -1,10 +1,18 @@
 package org.egovframe.transition;
 
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 
 import org.egovframe.rte.itl.integration.message.simple.SimpleMessage;
 import org.egovframe.rte.itl.integration.message.simple.SimpleMessageHeader;
+import org.egovframe.rte.itl.integration.message.typed.TypedMap;
+import org.egovframe.rte.itl.integration.metadata.RecordTypeDefinition;
+import org.egovframe.rte.itl.integration.metadata.RecordTypeFieldDefinition;
+import org.egovframe.rte.itl.integration.type.NoSuchTypeException;
+import org.egovframe.rte.itl.integration.type.RecordType;
+import org.egovframe.rte.itl.integration.type.support.TypeLoaderUsingMetadata;
 import org.egovframe.rte.psl.data.jpa.audit.EgovMdcAuditorAware;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
@@ -12,6 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.integration.channel.DirectChannel;
 import org.springframework.integration.channel.QueueChannel;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.messaging.MessagingException;
 import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -25,6 +34,7 @@ class DataIntegrationTest {
     @Autowired TransactionTemplate transactions;
     @Autowired DirectChannel requests;
     @Autowired QueueChannel replies;
+    @Autowired JdbcTemplate jdbc;
 
     @Test
     void auditSoftDeleteRollbackAndRestore() {
@@ -69,5 +79,40 @@ class DataIntegrationTest {
         assertThatThrownBy(() -> requests.send(MessageBuilder.withPayload(missing).build(), 1000))
                 .isInstanceOf(MessagingException.class).hasRootCauseInstanceOf(NoSuchElementException.class);
         assertThat(replies.receive(0)).isNull();
+    }
+
+    @Test
+    void typedMessageIsDeliveredAfterMissingMetadataIsRegistered() {
+        jdbc.execute("create table message_fields (type_id varchar(20), position int, name varchar(20), field_type varchar(20))");
+        try {
+            jdbc.batchUpdate("insert into message_fields values (?, ?, ?, ?)", List.of(
+                    new Object[] {"request", 1, "items", "item[]"}, new Object[] {"request", 2, "id", "long"},
+                    new Object[] {"request", 3, "sender", "sender"}, new Object[] {"item", 1, "request", "request"}));
+            var types = new TypeLoaderUsingMetadata(this::messageType);
+            assertThatThrownBy(() -> types.getType("request")).isInstanceOf(NoSuchTypeException.class);
+
+            jdbc.update("insert into message_fields values ('sender', 1, 'name', 'string')");
+            assertThat(types.getType("request").isAssignableFrom(Map.class)).isTrue();
+            var parcel = parcels.saveAndFlush(new Parcel("광주"));
+            var item = new TypedMap((RecordType) types.getType("item"),
+                    Map.of("request", Map.of("id", parcel.id, "sender", Map.of("name", "접수처"))));
+            var header = new SimpleMessageHeader();
+            header.setIntegrationId("dispatch-2");
+            var request = new SimpleMessage(header, (TypedMap) item.get("request"), Map.of("label", "등기"));
+            assertThat(requests.send(MessageBuilder.withPayload(request).build(), 1000)).isTrue();
+            var response = replies.receive(1000);
+            assertThat(response).isNotNull();
+            assertThat(((SimpleMessage) response.getPayload()).getBody()).containsExactlyEntriesOf(Map.of("name", "광주"));
+            assertThat(replies.receive(0)).isNull();
+        } finally {
+            jdbc.execute("drop table message_fields");
+        }
+    }
+
+    private RecordTypeDefinition messageType(String id) {
+        var fields = new LinkedHashMap<String, RecordTypeFieldDefinition>();
+        jdbc.query("select name, field_type from message_fields where type_id=? order by position",
+                row -> { fields.put(row.getString(1), new RecordTypeFieldDefinition(row.getString(2))); }, id);
+        return fields.isEmpty() ? null : new RecordTypeDefinition(id, id, null, fields);
     }
 }
