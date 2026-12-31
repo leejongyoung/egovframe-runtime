@@ -240,6 +240,10 @@ public void refresh() {
 
 재적재는 새 목록을 만든 뒤 한 번에 교체하므로, 처리 중인 요청이 비어 있거나 일부만 채워진 목록을 보지 않습니다.
 
+Spring의 트랜잭션 동기화가 활성화된 상태에서 권한을 변경하고 위 메서드를 호출하면, 커밋 성공 후 DB에서 최종 규칙을 다시 읽습니다. 커밋 전에는 기존 정책을 유지하고 롤백하면 재적재 요청을 버립니다. 트랜잭션 밖에서는 호출 즉시 다시 읽습니다.
+
+커밋 후 재적재에 실패해도 이미 저장한 DB 변경은 취소되지 않습니다. 이때는 기존 정책이 유지되므로 로그에서 실패 원인을 확인하고 문제를 해결한 뒤 다시 재적재하세요.
+
 ### method / pointcut 보호자원
 
 `sql-roles-and-method`, `sql-roles-and-pointcut`, `support-method`, `support-pointcut` 설정과 `EgovSecuredObjectService#getRolesAndMethod()` / `getRolesAndPointcut()` 조회 API 는 제공되지만, **인가 처리에는 적용되지 않습니다**. 메서드 단위 권한은 Spring Security 의 `@EnableMethodSecurity` 와 `@PreAuthorize` 를 사용하세요.
@@ -329,7 +333,7 @@ String patterns = EgovUserDetailsHelper.getAccessiblePatterns(rolePatterns, Egov
 | 항목 | 변경 내용 | 확인 필요 |
 |------|-----------|-----------|
 | 기본 해시 | `SHA256`(실제로는 BCrypt 로 선택되던 결함 포함) → **`bcrypt`** | SHA-256 / MD5 로 저장된 비밀번호는 `hash` 를 명시 |
-| URL 인가 | 기동 시 1회 적재(`sql-roles-and-url` 지정 시에만) → **요청 시점 조회, 기본 쿼리 적용, `reload()` 즉시 반영** | 그동안 막히지 않던 URL 이 차단될 수 있음 |
+| URL 인가 | 기동 시 1회 적재(`sql-roles-and-url` 지정 시에만) → **요청 시점 조회, 기본 쿼리 적용, `reload()` 호출 시 재적재** | Spring 트랜잭션 안에서는 커밋 후 반영하며, 이전에 허용된 URL이 차단될 수 있습니다. |
 | 보호자원 순서 | 패턴 구체성 순 → **DB `SORT_ORDER` 순, 처음 일치한 자원만 적용** | `SORT_ORDER` 정비 |
 | Role Hierarchy | 미설정 시 `null`(로그인 NPE) → **기본 계층 `ROLE_ADMIN > ROLE_USER > ROLE_ANONYMOUS`** | |
 | 로그인 실패 핸들러 | `access-denied-url` 로 이동 · 원인별 메시지 → **`login-failure-url` · 일반 메시지** | 원인별 메시지에 의존하던 화면 |

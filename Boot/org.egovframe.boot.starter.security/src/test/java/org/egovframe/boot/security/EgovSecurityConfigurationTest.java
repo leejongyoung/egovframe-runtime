@@ -29,6 +29,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
@@ -46,6 +47,7 @@ import org.springframework.security.web.access.intercept.RequestAuthorizationCon
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.WebApplicationContext;
@@ -55,6 +57,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.security.Principal;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -207,9 +210,46 @@ class EgovSecurityConfigurationTest {
     }
 
     @Test
+    void reloadInPolicyTransactionPublishesOnlyAfterCommit() {
+        withPolicies.withPropertyValues("org.egovframe.security.csrf=true").run(context -> {
+            var db = context.getBean("dataSource", EmbeddedDatabase.class);
+            var transactions = new TransactionTemplate(new DataSourceTransactionManager(db));
+            var jdbc = new JdbcTemplate(db);
+            addPolicyUsers(jdbc, context.getBean(PasswordEncoder.class));
+            var mvc = securityMvc(context);
+            var source = context.getBean(EgovReloadableFilterInvocationSecurityMetadataSource.class);
+            var editor = login(mvc, "editor");
+            var approver = login(mvc, "approver");
+            Runnable expectOriginalPolicy = () -> assertAll(
+                    () -> expectAccess(mvc, editor, "editor", "/public/drafts/1", "/review/7"),
+                    () -> expectAccess(mvc, approver, "approver", "/review/7", "/public/drafts/1"));
+
+            // 아직 재적재하지 않은 변경이 있으면 롤백 직후 잘못 실행한 재적재도 구별할 수 있습니다.
+            jdbc.update("UPDATE secured_resources_role SET authority = 'ROLE_APPROVER' WHERE resource_id = 3");
+            transactions.executeWithoutResult(status -> {
+                setReviewAndDraftRoles(jdbc, "ROLE_VIEWER", "ROLE_APPROVER");
+                source.reload();
+                expectOriginalPolicy.run();
+                status.setRollbackOnly();
+            });
+            expectOriginalPolicy.run();
+
+            transactions.executeWithoutResult(status -> {
+                // 요청 시점의 중간값이 아니라 커밋 시점에 확정된 두 규칙을 반영해야 합니다.
+                EgovUserDetailsHelper.reloadSecurityMetadata(source);
+                setReviewAndDraftRoles(jdbc, "ROLE_VIEWER", "ROLE_APPROVER");
+                expectOriginalPolicy.run();
+            });
+            expectAccess(mvc, editor, "editor", "/review/7", "/public/drafts/1");
+            expectAccess(mvc, approver, "approver", "/public/drafts/1", "/review/7");
+        });
+    }
+
+    @Test
     void failedReloadKeepsLastSuccessfulRulesUntilCorrectedPolicyIsApplied() {
         withPolicies.withPropertyValues("org.egovframe.security.csrf=true").run(context -> {
-            var jdbc = new JdbcTemplate(context.getBean("dataSource", EmbeddedDatabase.class));
+            var db = context.getBean("dataSource", EmbeddedDatabase.class);
+            var jdbc = new JdbcTemplate(db);
             var encoder = context.getBean(PasswordEncoder.class);
             jdbc.update("INSERT INTO users (user_id, password, enabled) VALUES ('editor', ?, true)",
                     encoder.encode("test-password"));
@@ -229,8 +269,13 @@ class EgovSecurityConfigurationTest {
 
             // 변경된 규칙을 먼저 읽고 마지막 경로의 해석에 실패해도 일부만 반영되면 안 됩니다.
             jdbc.execute("ALTER TABLE offline_roles RENAME TO secured_resources_role");
-            jdbc.update("INSERT INTO secured_resources VALUES (4, '/archive/{id', 'url', 4)");
-            jdbc.update("INSERT INTO secured_resources_role VALUES (4, 'ROLE_APPROVER')");
+            new TransactionTemplate(new DataSourceTransactionManager(db)).executeWithoutResult(status -> {
+                jdbc.update("INSERT INTO secured_resources VALUES (4, '/archive/{id', 'url', 4)");
+                jdbc.update("INSERT INTO secured_resources_role VALUES (4, 'ROLE_APPROVER')");
+                source.reload();
+            });
+            // 커밋 후 재적재가 실패해도 DB 변경은 남고 기존 로그인 세션의 권한은 유지됩니다.
+            expectAccess(mvc, editor, "editor", "/review/7", "/public/drafts/1");
             assertThrows(PatternParseException.class, source::reload);
             expectAccess(mvc, editor, "editor", "/review/7", "/public/drafts/1");
             mvc.perform(get("/archive/7").session(editor))
