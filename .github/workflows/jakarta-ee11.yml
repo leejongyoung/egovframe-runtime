@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   recorder:
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
@@ -20,7 +20,7 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/shipment" --ignore-scripts --no-audit --no-fund @actions/artifact@6.3.1
           cp verification/jakarta-ee11/relay.mjs "$RUNNER_TEMP/shipment/"
-      - name: Persist transaction images and decisions on Apple silicon
+      - name: Persist transaction images and decisions on macOS
         uses: actions/github-script@v8
         with:
           script: |

@@ -24,6 +24,7 @@ ENGINES = {'postgres': 'POSTGRESQL', 'mysql': 'MYSQL', 'mariadb': 'MARIADB'}
 ROUNDS = ('first', 'readonly', 'disconnect', 'resumed', 'uncertain')
 REMOTE = os.environ.get('GITHUB_ACTIONS') == 'true'
 HOST = platform.system() + '-' + platform.machine()
+RECORDER_HOSTS = ('Darwin-arm64', 'Darwin-x86_64')
 
 
 def record(folder, step, data):
@@ -103,7 +104,7 @@ class Recorder:
         self.report = {'sender': HOST, 'remote': REMOTE, 'receipts': {}}
         if REMOTE:
             host = self.exchange('ready', {'sender': HOST})['host']
-            require(host == 'Darwin-arm64' and HOST == 'Linux-x86_64', 'Unexpected recorder placement')
+            require(host in RECORDER_HOSTS and HOST == 'Linux-x86_64', 'Unexpected recorder placement')
             self.report['recorder'] = host
 
     def exchange(self, step, message):
@@ -280,6 +281,6 @@ def verify_durable(root, databases, cutover):
 
 
 if __name__ == '__main__':
-    require(REMOTE and HOST == 'Darwin-arm64', 'Expected Apple silicon recording host')
+    require(REMOTE and HOST in RECORDER_HOSTS, 'Expected a separate macOS recording host')
     with ThreadPoolExecutor(max_workers=6) as executor:
         list(executor.map(receive, [f'log-{boot}-jdk{java}' for boot in ('4.1.4', '4.2.1') for java in (17, 21, 25)]))
