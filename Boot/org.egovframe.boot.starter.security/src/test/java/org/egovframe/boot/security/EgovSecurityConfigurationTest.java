@@ -19,12 +19,15 @@ import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpServletRequest;
 import org.egovframe.boot.security.bean.EgovReloadableFilterInvocationSecurityMetadataSource;
 import org.egovframe.boot.security.userdetails.EgovUserDetails;
+import org.egovframe.boot.security.userdetails.util.EgovUserDetailsHelper;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
+import org.springframework.dao.DataAccessException;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
@@ -44,6 +47,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.util.pattern.PatternParseException;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.security.Principal;
@@ -72,7 +76,7 @@ class EgovSecurityConfigurationTest {
             return ((CsrfToken) request.getAttribute(CsrfToken.class.getName())).getToken();
         }
 
-        @GetMapping({"/public/reports/latest", "/public/drafts/{id}", "/review/{id}"})
+        @GetMapping({"/public/reports/latest", "/public/drafts/{id}", "/review/{id}", "/archive/{id}"})
         String report(Principal principal) {
             return principal.getName();
         }
@@ -156,18 +160,62 @@ class EgovSecurityConfigurationTest {
             expectAccess(mvc, editor, "editor", "/public/drafts/1", "/review/7");
             expectAccess(mvc, approver, "approver", "/review/7", "/public/drafts/1");
 
-            jdbc.update("UPDATE secured_resources_role SET authority = 'ROLE_VIEWER' WHERE resource_id = 2");
-            jdbc.update("UPDATE secured_resources_role SET authority = 'ROLE_APPROVER' WHERE resource_id = 3");
+            setReviewAndDraftRoles(jdbc, "ROLE_VIEWER", "ROLE_APPROVER");
             source.reload();
             expectAccess(mvc, editor, "editor", "/review/7", "/public/drafts/1");
             expectAccess(mvc, approver, "approver", "/public/drafts/1", "/review/7");
 
-            jdbc.update("UPDATE secured_resources_role SET authority = 'ROLE_APPROVER' WHERE resource_id = 2");
-            jdbc.update("UPDATE secured_resources_role SET authority = 'ROLE_VIEWER' WHERE resource_id = 3");
+            setReviewAndDraftRoles(jdbc, "ROLE_APPROVER", "ROLE_VIEWER");
             source.reload();
             expectAccess(mvc, editor, "editor", "/public/drafts/1", "/review/7");
             expectAccess(mvc, approver, "approver", "/review/7", "/public/drafts/1");
         });
+    }
+
+    @Test
+    void failedReloadKeepsLastSuccessfulRulesUntilCorrectedPolicyIsApplied() {
+        withPolicies.withPropertyValues("org.egovframe.security.csrf=true").run(context -> {
+            var jdbc = new JdbcTemplate(context.getBean("dataSource", EmbeddedDatabase.class));
+            var encoder = context.getBean(PasswordEncoder.class);
+            jdbc.update("INSERT INTO users (user_id, password, enabled) VALUES ('editor', ?, true)",
+                    encoder.encode("test-password"));
+            var mvc = MockMvcBuilders.webAppContextSetup(context)
+                    .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
+            var source = context.getBean(EgovReloadableFilterInvocationSecurityMetadataSource.class);
+            var editor = login(mvc, "editor");
+
+            // 기동 시점의 권한과 마지막으로 적용된 권한을 구별합니다.
+            setReviewAndDraftRoles(jdbc, "ROLE_VIEWER", "ROLE_APPROVER");
+            source.reload();
+            expectAccess(mvc, editor, "editor", "/review/7", "/public/drafts/1");
+
+            setReviewAndDraftRoles(jdbc, "ROLE_APPROVER", "ROLE_VIEWER");
+            jdbc.execute("ALTER TABLE secured_resources_role RENAME TO offline_roles");
+            assertThrows(DataAccessException.class, source::reload);
+            expectAccess(mvc, editor, "editor", "/review/7", "/public/drafts/1");
+
+            // 변경된 규칙을 먼저 읽고 마지막 경로의 해석에 실패해도 일부만 반영되면 안 됩니다.
+            jdbc.execute("ALTER TABLE offline_roles RENAME TO secured_resources_role");
+            jdbc.update("INSERT INTO secured_resources VALUES (4, '/archive/{id', 'url', 4)");
+            jdbc.update("INSERT INTO secured_resources_role VALUES (4, 'ROLE_APPROVER')");
+            assertThrows(PatternParseException.class, source::reload);
+            expectAccess(mvc, editor, "editor", "/review/7", "/public/drafts/1");
+            mvc.perform(get("/archive/7").session(editor))
+                    .andExpect(status().isOk()).andExpect(content().string("editor"));
+            mvc.perform(get("/public/drafts/1").accept(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isUnauthorized());
+
+            jdbc.update("UPDATE secured_resources SET resource_pattern = '/archive/{id}' WHERE resource_id = 4");
+            EgovUserDetailsHelper.reloadSecurityMetadata(source);
+            expectAccess(mvc, editor, "editor", "/public/drafts/1", "/review/7");
+            mvc.perform(get("/archive/7").session(editor))
+                    .andExpect(status().isForbidden()).andExpect(forwardedUrl("/accessDenied"));
+        });
+    }
+
+    private static void setReviewAndDraftRoles(JdbcTemplate jdbc, String review, String draft) {
+        jdbc.update("UPDATE secured_resources_role SET authority = ? WHERE resource_id = 2", review);
+        jdbc.update("UPDATE secured_resources_role SET authority = ? WHERE resource_id = 3", draft);
     }
 
     private static MockHttpSession login(MockMvc mvc, String user) throws Exception {
