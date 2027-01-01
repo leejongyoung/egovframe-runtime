@@ -33,6 +33,10 @@ DRIVERS = {
 }
 
 
+# 별칭 처리와 트랜잭션은 DB와 JDBC 드라이버에 따라 결과가 달라질 수 있습니다.
+DATABASE_TESTS = ('ReloadTransactionTest', 'DefaultMapUserDetailsMappingAliasTest')
+
+
 def maven(directory, *arguments):
     subprocess.run(['mvn', '-B', '-ntp', '-Dfile.encoding=UTF-8', *arguments], cwd=directory, check=True)
 
@@ -61,7 +65,7 @@ def check(module, sources, versions):
 
 
 def check_databases(modules, run):
-    """SECURITY_JDBC_URLS의 DB마다 모듈별 트랜잭션·동시 재적재 테스트를 다시 실행합니다."""
+    """SECURITY_JDBC_URLS의 DB마다 모듈별 DATABASE_TESTS를 다시 실행합니다."""
     for url in os.environ.get('SECURITY_JDBC_URLS', '').split():
         database = url.split(':')[1]
         driver = DRIVERS[database]
@@ -69,21 +73,21 @@ def check_databases(modules, run):
         with tempfile.TemporaryDirectory() as directory:
             maven(directory, '-q', 'org.apache.maven.plugins:maven-dependency-plugin:3.9.0:copy',
                   f'-Dartifact={driver}', f'-DoutputDirectory={directory}')
-            reports = {name: next((module / 'target/surefire-reports').glob('TEST-*.ReloadTransactionTest.xml'))
-                       for name, module in modules.items()}
-            for report in reports.values():
+            reports = [(name, report) for name, module in modules.items() for test in DATABASE_TESTS
+                       for report in (module / 'target/surefire-reports').glob(f'TEST-*.{test}.xml')]
+            for _, report in reports:
                 report.unlink()
-            run('-Dtest=ReloadTransactionTest', '-Dsurefire.failIfNoSpecifiedTests=false',
+            run(f"-Dtest={','.join(DATABASE_TESTS)}", '-Dsurefire.failIfNoSpecifiedTests=false',
                 f'-Dsecurity.jdbc.url={url}', f"-Dsecurity.jdbc.username={os.environ['SECURITY_JDBC_USERNAME']}",
                 f"-Dsecurity.jdbc.password={os.environ['SECURITY_JDBC_PASSWORD']}",
                 f'-Dmaven.test.additionalClasspath={directory}/{artifact}-{version}.jar', 'test')
-        for name, report in reports.items():
+        for name, report in reports:
             suite = ET.parse(report).getroot()
             used = {p.get('value') for p in suite.findall('properties/property') if p.get('name') == 'security.jdbc.url'}
             counts = {key: int(suite.get(key)) for key in ('tests', 'failures', 'errors', 'skipped')}
             if used != {url} or not counts['tests'] or counts['failures'] + counts['errors'] + counts['skipped']:
                 raise SystemExit(f'{name}: {database} 실행 결과가 올바르지 않습니다. {used} {counts}')
-            print(f"{name}: {database}, {counts['tests']} passed", flush=True)
+            print(f"{name}: {database}, {report.stem.split('.')[-1]} {counts['tests']} passed", flush=True)
 
 
 def main():
