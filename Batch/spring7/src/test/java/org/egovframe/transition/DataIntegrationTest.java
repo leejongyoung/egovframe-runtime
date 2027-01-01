@@ -4,6 +4,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.egovframe.rte.itl.integration.EgovIntegrationMessage;
 import org.egovframe.rte.itl.integration.EgovIntegrationMessageHeader.ResultCode;
@@ -110,6 +113,26 @@ class DataIntegrationTest {
         } finally {
             jdbc.execute("drop table message_fields");
         }
+    }
+
+    @Test
+    void softDeleteKeepsConcurrentUpdate() throws Exception {
+        Long id = parcels.saveAndFlush(new Parcel("수정 전")).id;
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var deletion = transactions.execute(status -> {
+                jdbc.update("update parcel set name='수정 후' where id=?", id);
+                var waiting = executor.submit(() -> parcels.softDeleteById(id));
+                assertThatThrownBy(() -> waiting.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                return waiting;
+            });
+            deletion.get(10, TimeUnit.SECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
+        var deleted = parcels.findById(id).orElseThrow();
+        assertThat(deleted.isDeleted()).isTrue();
+        assertThat(deleted.name).isEqualTo("수정 후");
     }
 
     @Test
