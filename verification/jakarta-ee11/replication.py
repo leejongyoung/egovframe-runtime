@@ -126,8 +126,8 @@ def configure(primary, replica, network):
 
 def drain_and_promote(replica):
     if replica.engine == 'postgres':
-        wait_until('PostgreSQL WAL replay', lambda: pg(replica,
-                   'SELECT pg_last_wal_replay_lsn() >= pg_last_wal_receive_lsn();') == 't')
+        # Promotion replays every complete record first. Waiting for the received position instead never ends
+        # when the primary died halfway through sending a record.
         require(pg(replica, 'SELECT pg_promote(true, 30);') == 't', 'PostgreSQL promotion failed')
         require(pg(replica, 'SELECT pg_is_in_recovery();') == 'f', 'Still in recovery')
         return
