@@ -15,6 +15,7 @@
         <jpa>${rte}/Persistence/org.egovframe.rte.psl.data.jpa/src</jpa>
         <integration>${rte}/Integration/org.egovframe.rte.itl.integration/src</integration>
         <files>${rte}/Foundation/org.egovframe.rte.fdl.filehandling/src</files>
+        <common>${rte}/Foundation/org.egovframe.rte.fdl.cmmn/src</common>
         <reports>surefire-reports</reports>
     </properties>
     <dependencyManagement>
@@ -152,6 +153,7 @@
                             <sources>
                                 <source>${mvc}/main/java</source>
                                 <source>${files}/main/java</source>
+                                <source>${common}/main/java</source>
                             </sources>
                         </configuration>
                     </execution>
@@ -176,8 +178,10 @@
                 <configuration>
                     <includes>
                         <include>probe/**/*.java</include>
+                        <include>**/fdl/cmmn/exception/*.java</include>
                         <include>**/fdl/filehandling/EgovFiles.java</include>
                         <include>**/fdl/filehandling/upload/*.java</include>
+                        <include>**/mvc/bind/exception/*.java</include>
                         <include>**/mvc/cookie/*.java</include>
                         <include>**/mvc/filter/*.java</include>
                         <include>**/mvc/session/*.java</include>

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 
 import java.io.IOException;
 import java.net.HttpCookie;
+import java.net.Socket;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -67,6 +68,24 @@ class ServletIT {
 		assertEquals("COUNT_EXCEEDED", upload(accepted + part("extra", "other.txt", "more"), 400));
 	}
 
+	@Test
+	void reportsUnreadableParametersAsClientErrors() throws Exception {
+		// Java의 HTTP 클라이언트는 잘못된 URI를 보내지 못하므로 요청 줄을 직접 씁니다.
+		for (String query : List.of("value=%zz", "value=%C3%28", "value=ok&unused=100%")) {
+			assertProblem(400, raw("/form?" + query, ""), query);
+			assertProblem(400, raw("/form", query), "form " + query);
+		}
+		assertProblem(413, raw("/form", "value=x&unused=" + "x".repeat(2 * 1024 * 1024)), "2MB");
+	}
+
+	@Test
+	void acceptsOneThousandFormFieldsAndRejectsTheNext() throws Exception {
+		RawResponse accepted = raw("/form", "unused=1&".repeat(999) + "value=last");
+		assertEquals(200, accepted.status());
+		assertTrue(accepted.text().contains("last"), accepted.text());
+		assertProblem(400, raw("/form", "unused=1&".repeat(1000) + "value=last"), "1001 fields");
+	}
+
 	@TestFactory
 	List<DynamicTest> warViews() {
 		if (!Boolean.getBoolean("probe.war")) {
@@ -79,6 +98,31 @@ class ServletIT {
 			assertTrue(page.contains("goToPage(3)"), page);
 			assertFalse(page.contains("goToPage(4)"), page);
 		}));
+	}
+
+	private record RawResponse(int status, String text) {
+	}
+
+	private static void assertProblem(int status, RawResponse response, String request) {
+		assertEquals(status, response.status(), request + ": " + response.text());
+		assertTrue(response.text().contains("application/problem+json"), response.text());
+		assertTrue(response.text().contains("\"status\":" + status), response.text());
+	}
+
+	private static RawResponse raw(String path, String form) throws IOException {
+		URI base = URI.create(BASE_URL);
+		byte[] body = form.getBytes(UTF_8);
+		String head = "POST " + base.getRawPath() + path + " HTTP/1.1\r\nHost: " + base.getAuthority()
+				+ "\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: "
+				+ body.length + "\r\n\r\n";
+		try (Socket socket = new Socket(base.getHost(), base.getPort())) {
+			socket.setSoTimeout(15_000);
+			socket.getOutputStream().write(head.getBytes(UTF_8));
+			socket.getOutputStream().write(body);
+			String text = new String(socket.getInputStream().readAllBytes(), UTF_8);
+			assertTrue(text.startsWith("HTTP/1.1 "), text);
+			return new RawResponse(Integer.parseInt(text.substring(9, 12)), text);
+		}
 	}
 
 	private static String save(String value) throws IOException, InterruptedException {
